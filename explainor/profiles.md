@@ -3,7 +3,7 @@
 This guide explains **everything that happens behind the scenes** on **Page 3: Profile & Work Analysis** AND when viewing **another user's Public Profile**.
 
 Both screens live in `frontend/src/pages/Profile/ProfilePage.jsx`:
-- `ProfilePage` — your own personal dashboard (Analytics, Profile Settings with gear menu for **Change Visibility**, **Change Background**, and `[Approved — Planned]` **Notification Preferences**, plus Friends & User Search).
+- `ProfilePage` — your own personal dashboard (Analytics, Profile Settings with gear menu for **Change Visibility**, **Change Background**, and **Notification Preferences**, plus Friends & User Search).
 - `PublicProfileView` — what you see when you click another user from User Search, Friends List, Incoming Requests, or Team Member Lists.
 
 > **How Profile Interacts With Teams & Workspace:** Your Personal Work Analysis calculates live metrics from `work_submissions`, `team_members`, `messages`, and `friends`; your **Background & Card Style** applies automatically across all 3 tabs without affecting any other user; your **9-Section Visibility** controls what teammates/friends can see when opening your profile from Teams or Workspace; and your **Notification Preferences** strictly control which alerts (task assignments, 5-tier deadlines, overdue alerts, task transfers, completions, team blog posts, and leadership succession/recovery alerts) are delivered to your Top Bar Notification Bell.
@@ -59,21 +59,22 @@ Charts are rendered by `SubmissionDonutChart` and `ProductivityTrendChart` in `f
 
 ## Part 2: Profile Settings & Profile Visibility
 
-### 2. Change Photo Button (Avatar Upload)
+### 2. Change Photo Button (Avatar Upload, Cloudinary Replacement & Delete)
 - **Frontend location:** `frontend/src/pages/Profile/ProfilePage.jsx` (`<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleAvatarChange} />` wrapped by `Change Photo`)
 - **Change handler:** `handleAvatarChange` in `frontend/src/pages/Profile/ProfilePage.jsx`
 - **Frontend service function:** `uploadMyAvatar(file)` in `frontend/src/services/profile.js` (packs the image into `FormData` under field name `'file'`)
-- **API endpoint:** `POST /api/users/me/avatar` (`multipart/form-data`)
-- **Backend route & controller:** `upload_avatar()` in `backend/app/controller/profile.py`
-- **Repository function:** `save_upload()` in `backend/app/repo/auth_repo.py`
-- **Database tables accessed:** `users` (UPDATE `avatar_url`)
-- **Step-by-step execution:**
-  1. Selecting an image triggers `handleAvatarChange` immediately (no separate Submit click needed!).
-  2. `save_upload()` checks the file extension is an allowed image (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`), non-empty, and under `5 MB` (`MAX_AVATAR_BYTES`).
-  3. Saves the image to `backend/uploads/avatars/<random_hex><ext>` and returns `"/uploads/avatars/..."`.
-  4. `upload_avatar()` sets `current_user.avatar_url = avatar_url`, commits to MySQL, and refreshes `current_user`.
+- **API endpoints:**
+  - `POST /api/users/me/avatar` (`multipart/form-data`) — upload / replace profile picture
+  - `DELETE /api/users/me/avatar` — delete profile picture from Cloudinary & clear MySQL
+- **Backend route & controller:** `upload_avatar()` and `delete_avatar()` in `backend/app/controller/profile.py`
+- **Repository functions:** `upload_image_asset()` and `delete_image_asset()` in `backend/app/repo/auth_repo.py`
+- **Database tables accessed:** `users` (UPDATE `avatar_url`, `avatar_public_id` — never stores image binaries in MySQL)
+- **Step-by-step 3-Step Replacement Lifecycle:**
+  1. Selecting an image triggers `handleAvatarChange` immediately. `upload_image_asset()` validates extension (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`), MIME type (`image/*`), non-empty bytes, and `5 MB` max size, then uploads the **new image first** to Cloudinary (`teamflow/avatars`).
+  2. Updates `current_user.avatar_url` (Cloudinary `secure_url`) and `current_user.avatar_public_id` in MySQL and commits (if commit fails, deletes the newly uploaded Cloudinary asset so no orphan remains).
+  3. **Only after** the MySQL commit succeeds, deletes the previous Cloudinary image via `delete_image_asset(old_public_id)` (handling cleanup errors gracefully).
 - **Response:** HTTP `200 OK` returning updated `UserPublic`.
-- **Frontend result:** Calls `setUser(updated)` from `AuthContext` — because both the Profile card AND the Top Bar read `user.avatar_url` from `AuthContext`, your new profile photo updates **everywhere immediately**.
+- **Frontend result:** Calls `setUser(updated)` from `AuthContext` — because both the Profile card AND the Top Bar read `user.avatar_url` from `AuthContext` (and `resolveAssetUrl()` passes `https://res.cloudinary.com/...` URLs straight through), your new profile photo updates **everywhere immediately**.
 
 ---
 
@@ -135,14 +136,16 @@ Charts are rendered by `SubmissionDonutChart` and `ProductivityTrendChart` in `f
   - Centered modal dialog (`.visibility-modal`) with live mini preview, **Default / Color / Image** pills, color picker & presets, **Upload Background Image** picker, **Card Transparency (Opacity)** slider (`35%`–`100%`), **Card Border Color** picker & presets, **Reset Default**, **Cancel**, and **Save Style**
 - **Why User A's background never affects User B:**
   Every user's appearance settings are saved in their **own row** inside the MySQL `users` table (`users.appearance_settings` JSON column). When User B logs in, `GET /api/auth/me` returns User B's own row (which defaults to `DEFAULT_APPEARANCE_SETTINGS`: `bg_type: "default"`, `card_opacity: 1.0`, `card_border_color: ""`).
-- **Action 1 — Uploading a Background Image (`Upload Background Image` picker):**
+- **Action 1 — Uploading / Replacing / Deleting a Background Image (`Upload Background Image` picker):**
   - **Change handler:** `handleBackgroundUpload` in `frontend/src/pages/Profile/ProfilePage.jsx`
   - **Frontend service:** `uploadBackgroundImage(file)` in `frontend/src/services/profile.js` (sends `FormData` with field `'file'`)
-  - **API endpoint:** `POST /api/users/me/appearance/background` (`multipart/form-data`)
-  - **Controller & repo:** `upload_background_image()` in `backend/app/controller/profile.py` → `save_upload()` in `backend/app/repo/auth_repo.py`
-  - **Database table:** `users` (UPDATE `appearance_settings` with `bg_type = "image"` and `bg_image_url = "/uploads/backgrounds/<random>.<ext>"`)
-  - **Step-by-step execution:** Validates image extension and `8 MB` max size, saves the image to `backend/uploads/backgrounds/`, updates ONLY `current_user.appearance_settings` in MySQL, commits, and returns updated `UserPublic`.
-  - **Frontend result:** Calls `setUser(updated)` so the uploaded photo immediately appears as the background across all 3 tabs and in the modal's live mini preview.
+  - **API endpoints:**
+    - `POST /api/users/me/appearance/background` (`multipart/form-data`) — upload / replace active background image
+    - `DELETE /api/users/me/appearance/background` — delete active background image from Cloudinary & revert `bg_type` to `"default"`
+  - **Controller & repo:** `upload_background_image()` / `delete_background_image()` in `backend/app/controller/profile.py` → `upload_image_asset()` / `delete_image_asset()` in `backend/app/repo/auth_repo.py`
+  - **Database table:** `users` (UPDATE `appearance_settings` JSON storing `bg_type = "image"`, Cloudinary `bg_image_url`, and internal `bg_image_public_id`)
+  - **Step-by-step 3-Step Replacement Lifecycle:** Validates image extension, MIME type, and `8 MB` max size → (1) uploads new image to Cloudinary (`teamflow/backgrounds`), (2) updates ONLY `current_user.appearance_settings` in MySQL and commits, (3) deletes the previous Cloudinary background image **only after** DB commit succeeds (keeping only the currently active background image for that user).
+  - **Frontend result:** Calls `setUser(updated)` so the uploaded Cloudinary photo immediately appears as the background across all 3 tabs and in the modal's live mini preview.
 - **Action 2 — Saving Color, Transparency & Border (`Save Style` button) or `Reset Default`:**
   - **Click handlers:** `handleSaveAppearance` / `handleResetAppearance` in `frontend/src/pages/Profile/ProfilePage.jsx`
   - **Frontend service:** `updateMyAppearance(settings)` in `frontend/src/services/profile.js`
@@ -155,7 +158,7 @@ Charts are rendered by `SubmissionDonutChart` and `ProductivityTrendChart` in `f
 
 ---
 
-### 4C. Settings Gear Icon → Notification Preferences Modal `[Approved — Planned]`
+### 4C. Settings Gear Icon → Notification Preferences Modal
 - **Frontend location:** `frontend/src/pages/Profile/ProfilePage.jsx`
   - Inside the existing **Profile Settings** gear (`⚙️`) dropdown menu, coexisting cleanly as the 3rd option alongside **Change Visibility** and **Change Background**.
   - Clicking **Notification Preferences** opens a centered modal with 7 independent toggle switches, **Cancel** / `×`, and **Save Preferences**.
@@ -343,12 +346,12 @@ Inside `build_public_profile()`:
 | UI Element | Frontend File & Handler | API Endpoint | Backend Controller → Repo |
 | --- | --- | --- | --- |
 | Weekly / Monthly (Own Profile) | `ProfilePage.jsx:setAnalyticsRange` | `GET /api/analytics/me?range=...` | `profile.get_my_analytics` → `profile_repo.compute_user_analytics` |
-| Change Photo | `ProfilePage.jsx:handleAvatarChange` | `POST /api/users/me/avatar` (`FormData`) | `profile.upload_avatar` → `auth_repo.save_upload` |
+| Change / Delete Photo (Cloudinary Replace) | `ProfilePage.jsx:handleAvatarChange` | `POST` & `DELETE /api/users/me/avatar` | `profile.upload_avatar` / `delete_avatar` → `auth_repo.upload_image_asset` / `delete_image_asset` |
 | Save Profile | `ProfilePage.jsx:handleSaveProfile` | `PATCH /api/users/me` | `profile.update_my_profile` |
 | Save Visibility | `ProfilePage.jsx:handleSaveVisibility` | `PATCH /api/users/me/visibility` | `profile.update_my_visibility` |
-| Upload Background Image | `ProfilePage.jsx:handleBackgroundUpload` | `POST /api/users/me/appearance/background` (`FormData`) | `profile.upload_background_image` → `auth_repo.save_upload` |
+| Upload / Delete Background Image (Cloudinary Replace) | `ProfilePage.jsx:handleBackgroundUpload` | `POST` & `DELETE /api/users/me/appearance/background` | `profile.upload_background_image` / `delete_background_image` → `auth_repo.upload_image_asset` / `delete_image_asset` |
 | Save Style / Reset Default | `ProfilePage.jsx:handleSaveAppearance` / `handleResetAppearance` | `PATCH /api/users/me/appearance` | `profile.update_my_appearance` |
-| Notification Preferences *(Planned)* | `ProfilePage.jsx` *(Settings Gear → Notification Preferences modal)* | `GET` & `PATCH /api/users/me/notifications/settings` | `profile.get_my_notification_settings` / `update_my_notification_settings` |
+| Notification Preferences | `ProfilePage.jsx:handleSaveNotificationPrefs` | `GET` & `PATCH /api/users/me/notifications/settings` | `profile.get_my_notification_settings` / `update_my_notification_settings` |
 | Search Users | `ProfilePage.jsx:handleSearchUsers` | `GET /api/users/search?q=...` | `profile.search_users` → `profile_repo.search_registered_users` |
 | Add Friend | `ProfilePage.jsx:handleSendFriendRequest` | `POST /api/friends/requests` | `profile.send_friend_request` → `profile_repo.create_friend_request` |
 | Accept Request | `ProfilePage.jsx:handleAcceptRequest` | `POST /api/friends/requests/{id}/accept` | `profile.accept_friend_request` → `profile_repo.respond_friend_request` |

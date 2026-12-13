@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import or_, select, update
@@ -12,6 +13,7 @@ from app.dtos.workspace import (
     ContributionRecordResponse,
     MemberContributionSummary,
     MessageResponse,
+    SubmissionAttachmentResponse,
     SubmissionResponse,
     TaskCreateRequest,
     TaskResponse,
@@ -37,13 +39,17 @@ from app.models import (
     TeamRole,
     User,
     WorkSubmission,
+    WorkSubmissionAttachment,
 )
 from app.repo.auth_repo import (
     ALLOWED_ATTACHMENT_EXTENSIONS,
+    ALLOWED_IMAGE_EXTENSIONS,
     MAX_ATTACHMENT_BYTES,
+    delete_image_asset,
     get_team_and_membership,
     require_team_roles,
     save_upload,
+    upload_image_asset,
 )
 from app.repo.profile_repo import create_notification_if_enabled
 from app.repo.team_repo import touch_leader_activity
@@ -58,6 +64,9 @@ DEADLINE_THRESHOLDS: list[tuple[str, timedelta]] = [
 
 
 def _serialize_submission(sub: WorkSubmission) -> SubmissionResponse:
+    atts = list(sub.attachments or [])
+    first_url = atts[0].url if atts else sub.attachment_url
+    first_name = atts[0].file_name if atts else sub.attachment_name
     return SubmissionResponse(
         id=sub.id,
         team_id=sub.team_id,
@@ -65,13 +74,65 @@ def _serialize_submission(sub: WorkSubmission) -> SubmissionResponse:
         author=UserBrief.model_validate(sub.user),
         title=sub.title,
         description=sub.description,
-        attachment_url=sub.attachment_url,
-        attachment_name=sub.attachment_name,
+        attachment_url=first_url,
+        attachment_name=first_name,
+        attachments=[
+            SubmissionAttachmentResponse(
+                id=a.id,
+                url=a.url,
+                file_name=a.file_name,
+                is_image=bool(a.is_image),
+                created_at=a.created_at,
+            )
+            for a in atts
+        ],
         status=sub.status,
         reviewer_note=sub.reviewer_note,
         submitted_at=sub.submitted_at,
         updated_at=sub.updated_at,
     )
+
+
+async def _upload_submission_files(
+    files: list[UploadFile],
+) -> list[tuple[str, str | None, str, bool]]:
+    """Upload one or more independent submission attachments without deleting older ones."""
+    valid_files = [f for f in files if f is not None and f.filename]
+    uploaded: list[tuple[str, str | None, str, bool]] = []
+    try:
+        for f in valid_files:
+            ext = Path(f.filename or "").suffix.lower()
+            if ext in ALLOWED_IMAGE_EXTENSIONS:
+                url, pid, clean_name = await upload_image_asset(
+                    f, folder="attachments", max_bytes=MAX_ATTACHMENT_BYTES
+                )
+                uploaded.append((url, pid, clean_name, True))
+            else:
+                url, clean_name = await save_upload(
+                    f,
+                    subdir="attachments",
+                    allowed_extensions=ALLOWED_ATTACHMENT_EXTENSIONS,
+                    max_bytes=MAX_ATTACHMENT_BYTES,
+                )
+                uploaded.append((url, None, clean_name, False))
+    except Exception:
+        for _, pid, _, _ in uploaded:
+            if pid:
+                delete_image_asset(pid)
+        raise
+    return uploaded
+
+
+def _sync_submission_legacy_fields(sub: WorkSubmission) -> None:
+    if sub.attachments:
+        first = sub.attachments[0]
+        sub.attachment_url = first.url
+        sub.attachment_public_id = first.public_id
+        sub.attachment_name = first.file_name
+    else:
+        sub.attachment_url = None
+        sub.attachment_public_id = None
+        sub.attachment_name = None
 
 
 async def create_submission_record(
@@ -80,7 +141,7 @@ async def create_submission_record(
     user: User,
     title: str,
     description: str,
-    attachment: UploadFile | None,
+    files: list[UploadFile],
 ) -> SubmissionResponse:
     get_team_and_membership(team_id, user, db)
     clean_title = title.strip()
@@ -90,26 +151,37 @@ async def create_submission_record(
     if len(clean_desc) < 2:
         raise HTTPException(status_code=400, detail="Work description is required.")
 
-    attachment_url, attachment_name = None, None
-    if attachment is not None and attachment.filename:
-        attachment_url, attachment_name = await save_upload(
-            attachment,
-            subdir="attachments",
-            allowed_extensions=ALLOWED_ATTACHMENT_EXTENSIONS,
-            max_bytes=MAX_ATTACHMENT_BYTES,
-        )
+    uploaded = await _upload_submission_files(files)
+    first_url, first_pid, first_name = (
+        (uploaded[0][0], uploaded[0][1], uploaded[0][2]) if uploaded else (None, None, None)
+    )
 
     sub = WorkSubmission(
         team_id=team_id,
         user_id=user.id,
         title=clean_title,
         description=clean_desc,
-        attachment_url=attachment_url,
-        attachment_name=attachment_name,
+        attachment_url=first_url,
+        attachment_public_id=first_pid,
+        attachment_name=first_name,
         status=SubmissionStatus.PENDING,
     )
     db.add(sub)
     db.flush()
+
+    for url, pid, clean_name, is_img in uploaded:
+        db.add(
+            WorkSubmissionAttachment(
+                submission_id=sub.id,
+                team_id=team_id,
+                uploaded_by_id=user.id,
+                url=url,
+                public_id=pid,
+                file_name=clean_name,
+                is_image=is_img,
+            )
+        )
+
     _record_contribution(
         db,
         team_id=team_id,
@@ -122,10 +194,159 @@ async def create_submission_record(
         points=1,
     )
     touch_leader_activity(db, team_id, user.id)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        for _, pid, _, _ in uploaded:
+            if pid:
+                delete_image_asset(pid)
+        raise
+
+    loaded = db.scalar(
+        select(WorkSubmission)
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
+        .where(WorkSubmission.id == sub.id)
+        .execution_options(populate_existing=True)
+    )
+    assert loaded is not None
+    return _serialize_submission(loaded)
+
+
+async def append_submission_attachments(
+    db: Session,
+    team_id: int,
+    submission_id: int,
+    actor: User,
+    files: list[UploadFile],
+) -> SubmissionResponse:
+    """Append additional independent attachments to an existing submission without replacing old ones."""
+    get_team_and_membership(team_id, actor, db)
+    sub = db.scalar(
+        select(WorkSubmission)
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
+        .where(WorkSubmission.id == submission_id, WorkSubmission.team_id == team_id)
+    )
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Work submission not found.")
+    if sub.user_id != actor.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the submission author can add attachments to this submission.",
+        )
+
+    valid_files = [f for f in files if f is not None and f.filename]
+    if not valid_files:
+        raise HTTPException(status_code=400, detail="Please attach at least one file.")
+
+    uploaded = await _upload_submission_files(valid_files)
+    for url, pid, clean_name, is_img in uploaded:
+        sub.attachments.append(
+            WorkSubmissionAttachment(
+                submission_id=sub.id,
+                team_id=team_id,
+                uploaded_by_id=actor.id,
+                url=url,
+                public_id=pid,
+                file_name=clean_name,
+                is_image=is_img,
+            )
+        )
+    _sync_submission_legacy_fields(sub)
+    touch_leader_activity(db, team_id, actor.id)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        for _, pid, _, _ in uploaded:
+            if pid:
+                delete_image_asset(pid)
+        raise
+
+    loaded = db.scalar(
+        select(WorkSubmission)
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
+        .where(WorkSubmission.id == sub.id)
+        .execution_options(populate_existing=True)
+    )
+    assert loaded is not None
+    return _serialize_submission(loaded)
+
+
+def remove_submission_attachment(
+    db: Session,
+    team_id: int,
+    submission_id: int,
+    attachment_id: int,
+    actor: User,
+) -> SubmissionResponse:
+    """Explicitly remove a single attachment and delete its Cloudinary image asset."""
+    _, membership = get_team_and_membership(team_id, actor, db)
+    sub = db.scalar(
+        select(WorkSubmission)
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
+        .where(WorkSubmission.id == submission_id, WorkSubmission.team_id == team_id)
+    )
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Work submission not found.")
+    if sub.user_id != actor.id and membership.role not in {TeamRole.OWNER, TeamRole.MANAGER}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the submission author or team owner/manager can remove attachments.",
+        )
+
+    target = next((a for a in sub.attachments if a.id == attachment_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Attachment not found on this submission.")
+
+    old_pid = target.public_id
+    sub.attachments.remove(target)
+    db.delete(target)
+    _sync_submission_legacy_fields(sub)
+    touch_leader_activity(db, team_id, actor.id)
     db.commit()
-    db.refresh(sub)
-    sub.user = user
-    return _serialize_submission(sub)
+
+    if old_pid:
+        delete_image_asset(old_pid)
+
+    loaded = db.scalar(
+        select(WorkSubmission)
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
+        .where(WorkSubmission.id == sub.id)
+        .execution_options(populate_existing=True)
+    )
+    assert loaded is not None
+    return _serialize_submission(loaded)
+
+
+def delete_submission_record(
+    db: Session, team_id: int, submission_id: int, actor: User
+) -> None:
+    """Permanently delete a submission and clean up all of its Cloudinary image attachments."""
+    _, membership = get_team_and_membership(team_id, actor, db)
+    sub = db.scalar(
+        select(WorkSubmission)
+        .options(selectinload(WorkSubmission.attachments))
+        .where(WorkSubmission.id == submission_id, WorkSubmission.team_id == team_id)
+    )
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Work submission not found.")
+    if sub.user_id != actor.id and membership.role not in {TeamRole.OWNER, TeamRole.MANAGER}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the submission author or team owner/manager can delete this submission.",
+        )
+
+    public_ids = {a.public_id for a in sub.attachments if a.public_id}
+    if sub.attachment_public_id:
+        public_ids.add(sub.attachment_public_id)
+
+    db.delete(sub)
+    touch_leader_activity(db, team_id, actor.id)
+    db.commit()
+
+    for pid in public_ids:
+        delete_image_asset(pid)
 
 
 def list_submissions(
@@ -134,7 +355,7 @@ def list_submissions(
     get_team_and_membership(team_id, user, db)
     stmt = (
         select(WorkSubmission)
-        .options(selectinload(WorkSubmission.user))
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
         .where(WorkSubmission.team_id == team_id)
     )
     if mine_only:
@@ -160,7 +381,7 @@ def update_submission_record(
 
     sub = db.scalar(
         select(WorkSubmission)
-        .options(selectinload(WorkSubmission.user))
+        .options(selectinload(WorkSubmission.user), selectinload(WorkSubmission.attachments))
         .where(WorkSubmission.id == submission_id, WorkSubmission.team_id == team_id)
     )
     if sub is None:

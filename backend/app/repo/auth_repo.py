@@ -1,9 +1,13 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
+import io
 from pathlib import Path
 import re
 import secrets
 
 import bcrypt
+import cloudinary
+import cloudinary.uploader
 from fastapi import Depends, HTTPException, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
@@ -35,6 +39,7 @@ ALLOWED_ATTACHMENT_EXTENSIONS = ALLOWED_IMAGE_EXTENSIONS | {
     ".xlsx",
 }
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
+MAX_BACKGROUND_BYTES = 8 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
 
 
@@ -168,3 +173,87 @@ async def save_upload(
     stored_name = f"{secrets.token_hex(12)}{ext}"
     (target_dir / stored_name).write_bytes(content)
     return f"/uploads/{subdir}/{stored_name}", original_name
+
+
+def _configure_cloudinary() -> bool:
+    settings = get_settings()
+    if not settings.cloudinary_enabled:
+        return False
+    cloudinary.config(
+        cloud_name=settings.cloudinary_cloud_name.strip(),
+        api_key=settings.cloudinary_api_key.strip(),
+        api_secret=settings.cloudinary_api_secret.strip(),
+        secure=True,
+    )
+    return True
+
+
+async def upload_image_asset(
+    file: UploadFile, *, folder: str, max_bytes: int
+) -> tuple[str, str | None, str]:
+    """Validate an image upload and store it in Cloudinary (or local fallback when unconfigured)."""
+    base = Path(file.filename or "image.png").name
+    original_name = re.sub(r"[^a-zA-Z0-9._-]", "_", base)[:120] or "image.png"
+    ext = Path(original_name).suffix.lower()
+
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported image type '{ext or 'unknown'}'. Allowed: PNG, JPG, JPEG, WEBP, GIF.",
+        )
+    if file.content_type and not file.content_type.lower().startswith("image/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file must be a valid image.",
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded image is empty."
+        )
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Image exceeds the {max_bytes // (1024 * 1024)} MB limit.",
+        )
+
+    if _configure_cloudinary():
+        try:
+            result = await asyncio.to_thread(
+                cloudinary.uploader.upload,
+                io.BytesIO(content),
+                folder=f"teamflow/{folder}",
+                resource_type="image",
+                unique_filename=True,
+                overwrite=False,
+            )
+            secure_url = result.get("secure_url")
+            public_id = result.get("public_id")
+            if not secure_url or not public_id:
+                raise RuntimeError("Cloudinary response missing secure_url or public_id.")
+            return str(secure_url), str(public_id), original_name
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Image upload to Cloudinary failed: {exc.__class__.__name__}.",
+            ) from exc
+
+    target_dir = UPLOADS_DIR / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{secrets.token_hex(12)}{ext}"
+    (target_dir / stored_name).write_bytes(content)
+    return f"/uploads/{folder}/{stored_name}", None, original_name
+
+
+def delete_image_asset(public_id: str | None) -> bool:
+    """Delete a Cloudinary image asset by public_id without raising on transient cleanup issues."""
+    if not public_id or not _configure_cloudinary():
+        return False
+    try:
+        res = cloudinary.uploader.destroy(public_id, resource_type="image", invalidate=True)
+        return isinstance(res, dict) and res.get("result") in {"ok", "not found"}
+    except Exception:
+        return False

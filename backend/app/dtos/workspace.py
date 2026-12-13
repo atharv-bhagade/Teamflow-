@@ -13,6 +13,14 @@ from app.models import (
 )
 
 
+class SubmissionAttachmentResponse(BaseModel):
+    id: int
+    url: str
+    file_name: str
+    is_image: bool = False
+    created_at: datetime
+
+
 class SubmissionResponse(BaseModel):
     id: int
     team_id: int
@@ -22,6 +30,7 @@ class SubmissionResponse(BaseModel):
     description: str
     attachment_url: str | None = None
     attachment_name: str | None = None
+    attachments: list[SubmissionAttachmentResponse] = []
     status: SubmissionStatus
     reviewer_note: str | None = None
     submitted_at: datetime

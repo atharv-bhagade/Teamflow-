@@ -7,6 +7,8 @@ import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
 import { fetchMyTeams, fetchTeamDetail, recoverTeamLeadership } from '../../services/teams'
 import {
+  addSubmissionAttachments,
+  deleteSubmissionAttachment,
   deleteTeamMessage,
   editTeamMessage,
   fetchTeamActivity,
@@ -66,7 +68,7 @@ export function WorkspacePage({
   // Work submission state
   const [workTitle, setWorkTitle] = useState('')
   const [workDesc, setWorkDesc] = useState('')
-  const [workFile, setWorkFile] = useState(null)
+  const [workFiles, setWorkFiles] = useState([])
   const [submittingWork, setSubmittingWork] = useState(false)
   const [showMineOnly, setShowMineOnly] = useState(false)
   const fileInputRef = useRef(null)
@@ -222,11 +224,11 @@ export function WorkspacePage({
       await submitTeamWork(activeTeamId, {
         title: workTitle.trim(),
         description: workDesc.trim(),
-        attachment: workFile,
+        attachments: workFiles,
       })
       setWorkTitle('')
       setWorkDesc('')
-      setWorkFile(null)
+      setWorkFiles([])
       if (fileInputRef.current) fileInputRef.current.value = ''
       setFeedback({ type: 'success', message: 'Work submitted to your team workspace!' })
       await loadWorkspaceData(activeTeamId, { silent: true })
@@ -234,6 +236,30 @@ export function WorkspacePage({
       setFeedback({ type: 'error', message: error.message })
     } finally {
       setSubmittingWork(false)
+    }
+  }
+
+  const handleAppendAttachments = async (submissionId, fileList) => {
+    const files = Array.from(fileList || [])
+    if (!activeTeamId || files.length === 0) return
+    try {
+      const updated = await addSubmissionAttachments(activeTeamId, submissionId, files)
+      setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+      setFeedback({ type: 'success', message: `Added ${files.length} attachment(s).` })
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message })
+    }
+  }
+
+  const handleRemoveAttachment = async (submissionId, attachmentId, fileName) => {
+    if (!activeTeamId) return
+    if (!window.confirm(`Remove attachment "${fileName}"?`)) return
+    try {
+      const updated = await deleteSubmissionAttachment(activeTeamId, submissionId, attachmentId)
+      setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+      setFeedback({ type: 'success', message: `Removed attachment "${fileName}".` })
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message })
     }
   }
 
@@ -631,11 +657,16 @@ export function WorkspacePage({
                     <input
                       ref={fileInputRef}
                       type="file"
+                      multiple
                       className="file-picker-input"
-                      onChange={(e) => setWorkFile(e.target.files?.[0] || null)}
+                      onChange={(e) => setWorkFiles(Array.from(e.target.files || []))}
                     />
                     <span className="tf-btn tf-btn--secondary tf-btn--sm">
-                      {workFile ? `Attached: ${workFile.name}` : 'Attach File (optional)'}
+                      {workFiles.length === 0
+                        ? 'Attach Files (optional)'
+                        : workFiles.length === 1
+                          ? `Attached: ${workFiles[0].name}`
+                          : `Attached: ${workFiles.length} files`}
                     </span>
                   </label>
                   <button
@@ -680,16 +711,67 @@ export function WorkspacePage({
 
                       <p className="submission-item-desc">{sub.description}</p>
 
-                      {sub.attachment_url && (
-                        <a
-                          href={resolveAssetUrl(sub.attachment_url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="submission-attachment-link"
-                        >
-                          Attachment: {sub.attachment_name || 'Download file'}
-                        </a>
-                      )}
+                      {(() => {
+                        const attList =
+                          sub.attachments && sub.attachments.length > 0
+                            ? sub.attachments
+                            : sub.attachment_url
+                              ? [
+                                  {
+                                    id: null,
+                                    url: sub.attachment_url,
+                                    file_name: sub.attachment_name || 'Download file',
+                                  },
+                                ]
+                              : []
+                        const isAuthor = sub.user_id === user?.id
+                        const canDeleteAtt = isAuthor || canReview
+                        return (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                            {attList.map((att, idx) => (
+                              <span
+                                key={att.id ?? `legacy-${idx}`}
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              >
+                                <a
+                                  href={resolveAssetUrl(att.url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="submission-attachment-link"
+                                >
+                                  Attachment: {att.file_name}
+                                </a>
+                                {att.id !== null && canDeleteAtt && (
+                                  <button
+                                    type="button"
+                                    className="pin-action-btn chat-menu-item--danger"
+                                    aria-label={`Remove ${att.file_name}`}
+                                    onClick={() =>
+                                      handleRemoveAttachment(sub.id, att.id, att.file_name)
+                                    }
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                            {isAuthor && (
+                              <label className="file-picker-label">
+                                <input
+                                  type="file"
+                                  multiple
+                                  className="file-picker-input"
+                                  onChange={(e) => {
+                                    handleAppendAttachments(sub.id, e.target.files)
+                                    e.target.value = ''
+                                  }}
+                                />
+                                <span className="pin-action-btn">+ Add File</span>
+                              </label>
+                            )}
+                          </div>
+                        )
+                      })()}
 
                       {sub.reviewer_note && (
                         <p className="submission-review-note">

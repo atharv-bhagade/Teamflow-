@@ -20,10 +20,11 @@ from app.dtos.profile import (
 from app.models import DEFAULT_APPEARANCE_SETTINGS, User, get_db
 from app.repo import profile_repo
 from app.repo.auth_repo import (
-    ALLOWED_IMAGE_EXTENSIONS,
     MAX_AVATAR_BYTES,
+    MAX_BACKGROUND_BYTES,
+    delete_image_asset,
     get_current_user,
-    save_upload,
+    upload_image_asset,
 )
 
 router = APIRouter(tags=["Profile, Friends & Analytics"])
@@ -98,6 +99,7 @@ def update_my_appearance(
         "bg_type": payload.bg_type,
         "bg_color": payload.bg_color,
         "bg_image_url": existing.get("bg_image_url"),
+        "bg_image_public_id": existing.get("bg_image_public_id"),
         "card_opacity": round(payload.card_opacity, 2),
         "card_border_color": payload.card_border_color,
     }
@@ -120,20 +122,51 @@ async def upload_background_image(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserPublic:
-    bg_url, _ = await save_upload(
+    bg_url, public_id, _ = await upload_image_asset(
         file,
-        subdir="backgrounds",
-        allowed_extensions=ALLOWED_IMAGE_EXTENSIONS,
-        max_bytes=8 * 1024 * 1024,
+        folder="backgrounds",
+        max_bytes=MAX_BACKGROUND_BYTES,
     )
     existing = dict(DEFAULT_APPEARANCE_SETTINGS)
     if isinstance(current_user.appearance_settings, dict):
         existing.update(current_user.appearance_settings)
 
+    old_public_id = existing.get("bg_image_public_id")
     existing["bg_type"] = "image"
     existing["bg_image_url"] = bg_url
+    existing["bg_image_public_id"] = public_id
+    current_user.appearance_settings = existing
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if public_id:
+            delete_image_asset(public_id)
+        raise
+    if old_public_id and old_public_id != public_id:
+        delete_image_asset(old_public_id)
+    db.refresh(current_user)
+    return UserPublic.model_validate(current_user)
+
+
+@router.delete("/api/users/me/appearance/background", response_model=UserPublic)
+def delete_background_image(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserPublic:
+    existing = dict(DEFAULT_APPEARANCE_SETTINGS)
+    if isinstance(current_user.appearance_settings, dict):
+        existing.update(current_user.appearance_settings)
+
+    old_public_id = existing.get("bg_image_public_id")
+    existing["bg_image_url"] = None
+    existing["bg_image_public_id"] = None
+    if existing.get("bg_type") == "image":
+        existing["bg_type"] = "default"
     current_user.appearance_settings = existing
     db.commit()
+    if old_public_id:
+        delete_image_asset(old_public_id)
     db.refresh(current_user)
     return UserPublic.model_validate(current_user)
 
@@ -144,14 +177,38 @@ async def upload_avatar(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserPublic:
-    avatar_url, _ = await save_upload(
+    avatar_url, public_id, _ = await upload_image_asset(
         file,
-        subdir="avatars",
-        allowed_extensions=ALLOWED_IMAGE_EXTENSIONS,
+        folder="avatars",
         max_bytes=MAX_AVATAR_BYTES,
     )
+    old_public_id = current_user.avatar_public_id
     current_user.avatar_url = avatar_url
+    current_user.avatar_public_id = public_id
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if public_id:
+            delete_image_asset(public_id)
+        raise
+    if old_public_id and old_public_id != public_id:
+        delete_image_asset(old_public_id)
+    db.refresh(current_user)
+    return UserPublic.model_validate(current_user)
+
+
+@router.delete("/api/users/me/avatar", response_model=UserPublic)
+def delete_avatar(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserPublic:
+    old_public_id = current_user.avatar_public_id
+    current_user.avatar_url = None
+    current_user.avatar_public_id = None
     db.commit()
+    if old_public_id:
+        delete_image_asset(old_public_id)
     db.refresh(current_user)
     return UserPublic.model_validate(current_user)
 

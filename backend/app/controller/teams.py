@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, File, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.dtos.team import (
@@ -169,6 +169,25 @@ def transfer_ownership(
     db: Session = Depends(get_db),
 ) -> TeamDetailResponse:
     return team_repo.transfer_team_ownership(db, team_id, payload.new_owner_id, current_user)
+
+
+@router.post("/api/teams/{team_id}/image", response_model=TeamSummaryResponse)
+async def upload_team_image(
+    team_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TeamSummaryResponse:
+    return await team_repo.update_team_image(db, team_id, current_user, file)
+
+
+@router.delete("/api/teams/{team_id}/image", response_model=TeamSummaryResponse)
+def remove_team_image(
+    team_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TeamSummaryResponse:
+    return team_repo.delete_team_image(db, team_id, current_user)
 
 
 @router.delete("/api/teams/{team_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -138,6 +138,7 @@ class User(Base):
     bio: Mapped[str] = mapped_column(Text, default="", nullable=False)
     job_title: Mapped[str] = mapped_column(String(100), default="", nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    avatar_public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     visibility_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     appearance_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     notification_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -178,6 +179,8 @@ class Team(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    image_public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     invite_code: Mapped[str] = mapped_column(String(24), unique=True, index=True, nullable=False)
     owner_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False
@@ -361,6 +364,7 @@ class WorkSubmission(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     attachment_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    attachment_public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attachment_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[SubmissionStatus] = mapped_column(
         Enum(
@@ -385,6 +389,42 @@ class WorkSubmission(Base):
 
     team: Mapped["Team"] = relationship("Team", back_populates="submissions")
     user: Mapped["User"] = relationship("User", back_populates="submissions")
+    attachments: Mapped[list["WorkSubmissionAttachment"]] = relationship(
+        "WorkSubmissionAttachment",
+        back_populates="submission",
+        cascade="all, delete-orphan",
+        order_by="WorkSubmissionAttachment.id.asc()",
+    )
+
+
+class WorkSubmissionAttachment(Base):
+    __tablename__ = "work_submission_attachments"
+    __table_args__ = (
+        Index("ix_sub_attachments_submission", "submission_id"),
+        Index("ix_sub_attachments_team", "team_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    submission_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("work_submissions.id", ondelete="CASCADE"), nullable=False
+    )
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False
+    )
+    uploaded_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_image: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
+    )
+
+    submission: Mapped["WorkSubmission"] = relationship(
+        "WorkSubmission", back_populates="attachments"
+    )
 
 
 class Message(Base):

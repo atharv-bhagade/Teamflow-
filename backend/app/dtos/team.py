@@ -54,6 +54,7 @@ class TeamSummaryResponse(BaseModel):
     id: int
     name: str
     description: str
+    image_url: str | None = None
     invite_code: str
     owner_id: int
     owner: UserBrief

@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,7 +8,21 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import Base, get_db
+from app.models import Base, get_db, get_settings
+
+
+@pytest.fixture(autouse=True)
+def _isolate_unit_tests_from_live_cloudinary():
+    """Keep offline unit tests from uploading dummy files to a real Cloudinary account."""
+    safe_settings = get_settings().model_copy(
+        update={
+            "cloudinary_cloud_name": "",
+            "cloudinary_api_key": "",
+            "cloudinary_api_secret": "",
+        }
+    )
+    with patch("app.repo.auth_repo.get_settings", return_value=safe_settings):
+        yield
 
 
 @pytest.fixture

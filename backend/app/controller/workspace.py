@@ -36,12 +36,64 @@ async def create_submission(
     title: str = Form(...),
     description: str = Form(...),
     attachment: UploadFile | None = File(default=None),
+    attachments: list[UploadFile] | None = File(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SubmissionResponse:
+    files: list[UploadFile] = []
+    if attachment is not None:
+        files.append(attachment)
+    if attachments:
+        files.extend(attachments)
     return await workspace_repo.create_submission_record(
-        db, team_id, current_user, title, description, attachment
+        db, team_id, current_user, title, description, files
     )
+
+
+@router.post(
+    "/api/teams/{team_id}/submissions/{submission_id}/attachments",
+    response_model=SubmissionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_submission_attachments(
+    team_id: int,
+    submission_id: int,
+    attachments: list[UploadFile] = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SubmissionResponse:
+    return await workspace_repo.append_submission_attachments(
+        db, team_id, submission_id, current_user, attachments
+    )
+
+
+@router.delete(
+    "/api/teams/{team_id}/submissions/{submission_id}/attachments/{attachment_id}",
+    response_model=SubmissionResponse,
+)
+def delete_submission_attachment(
+    team_id: int,
+    submission_id: int,
+    attachment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SubmissionResponse:
+    return workspace_repo.remove_submission_attachment(
+        db, team_id, submission_id, attachment_id, current_user
+    )
+
+
+@router.delete(
+    "/api/teams/{team_id}/submissions/{submission_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_submission(
+    team_id: int,
+    submission_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    workspace_repo.delete_submission_record(db, team_id, submission_id, current_user)
 
 
 @router.get("/api/teams/{team_id}/submissions", response_model=list[SubmissionResponse])

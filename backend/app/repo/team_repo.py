@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import secrets
 import string
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -25,11 +25,16 @@ from app.models import (
     TeamRole,
     TransferType,
     User,
+    WorkSubmission,
+    WorkSubmissionAttachment,
 )
 from app.repo.auth_repo import (
+    MAX_AVATAR_BYTES,
+    delete_image_asset,
     find_user_by_identifier,
     get_team_and_membership,
     require_team_roles,
+    upload_image_asset,
 )
 from app.repo.profile_repo import create_notification_if_enabled
 
@@ -239,6 +244,7 @@ def serialize_team_summary(
         id=team.id,
         name=team.name,
         description=team.description,
+        image_url=team.image_url,
         invite_code=team.invite_code,
         owner_id=team.owner_id,
         owner=UserBrief.model_validate(team.owner),
@@ -298,6 +304,7 @@ def create_team_record(db: Session, owner: User, name: str, description: str) ->
         id=team.id,
         name=team.name,
         description=team.description,
+        image_url=team.image_url,
         invite_code=team.invite_code,
         owner_id=team.owner_id,
         owner=UserBrief.model_validate(owner),
@@ -743,11 +750,84 @@ def transfer_team_ownership(
     return fetch_team_detail(db, team_id, actor)
 
 
+async def update_team_image(
+    db: Session, team_id: int, actor: User, file: UploadFile
+) -> TeamSummaryResponse:
+    team, membership = get_team_and_membership(team_id, actor, db)
+    require_team_roles(
+        membership, {TeamRole.OWNER, TeamRole.MANAGER}, action="update the team image"
+    )
+    image_url, public_id, _ = await upload_image_asset(
+        file, folder="teams", max_bytes=MAX_AVATAR_BYTES
+    )
+    old_public_id = team.image_public_id
+    team.image_url = image_url
+    team.image_public_id = public_id
+    touch_leader_activity(db, team.id, actor.id)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if public_id:
+            delete_image_asset(public_id)
+        raise
+    if old_public_id and old_public_id != public_id:
+        delete_image_asset(old_public_id)
+    db.refresh(team)
+    team.owner = db.get(User, team.owner_id)
+    team.backup_leader = db.get(User, team.backup_leader_id) if team.backup_leader_id else None
+    count = db.scalar(select(func.count(TeamMember.id)).where(TeamMember.team_id == team.id)) or 1
+    return serialize_team_summary(team, membership.role, count)
+
+
+def delete_team_image(db: Session, team_id: int, actor: User) -> TeamSummaryResponse:
+    team, membership = get_team_and_membership(team_id, actor, db)
+    require_team_roles(
+        membership, {TeamRole.OWNER, TeamRole.MANAGER}, action="delete the team image"
+    )
+    old_public_id = team.image_public_id
+    team.image_url = None
+    team.image_public_id = None
+    touch_leader_activity(db, team.id, actor.id)
+    db.commit()
+    if old_public_id:
+        delete_image_asset(old_public_id)
+    db.refresh(team)
+    team.owner = db.get(User, team.owner_id)
+    team.backup_leader = db.get(User, team.backup_leader_id) if team.backup_leader_id else None
+    count = db.scalar(select(func.count(TeamMember.id)).where(TeamMember.team_id == team.id)) or 1
+    return serialize_team_summary(team, membership.role, count)
+
+
 def delete_team_record(db: Session, team_id: int, actor: User) -> None:
     team, membership = get_team_and_membership(team_id, actor, db)
     require_team_roles(membership, {TeamRole.OWNER}, action="delete this team")
+    public_ids = {
+        pid
+        for pid in db.scalars(
+            select(WorkSubmissionAttachment.public_id).where(
+                WorkSubmissionAttachment.team_id == team_id,
+                WorkSubmissionAttachment.public_id.is_not(None),
+            )
+        ).all()
+        if pid
+    }
+    public_ids.update(
+        pid
+        for pid in db.scalars(
+            select(WorkSubmission.attachment_public_id).where(
+                WorkSubmission.team_id == team_id,
+                WorkSubmission.attachment_public_id.is_not(None),
+            )
+        ).all()
+        if pid
+    )
+    if team.image_public_id:
+        public_ids.add(team.image_public_id)
     db.delete(team)
     db.commit()
+    for pid in public_ids:
+        delete_image_asset(pid)
 
 
 def create_invitation(db: Session, team_id: int, identifier: str, actor: User) -> InvitationResponse:

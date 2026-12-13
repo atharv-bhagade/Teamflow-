@@ -5,16 +5,45 @@ export function fetchTeamSubmissions(teamId, { mineOnly = false } = {}) {
   return apiRequest(`/api/teams/${teamId}/submissions${qs}`)
 }
 
-export function submitTeamWork(teamId, { title, description, attachment }) {
+export function submitTeamWork(teamId, { title, description, attachment, attachments }) {
   const formData = new FormData()
   formData.append('title', title)
   formData.append('description', description)
-  if (attachment) {
-    formData.append('attachment', attachment)
+  const fileList = Array.isArray(attachments)
+    ? attachments
+    : attachment
+      ? [attachment]
+      : []
+  for (const f of fileList) {
+    if (f) formData.append('attachments', f)
   }
   return apiRequest(`/api/teams/${teamId}/submissions`, {
     method: 'POST',
     body: formData,
+  })
+}
+
+export function addSubmissionAttachments(teamId, submissionId, files) {
+  const formData = new FormData()
+  for (const f of files) {
+    if (f) formData.append('attachments', f)
+  }
+  return apiRequest(`/api/teams/${teamId}/submissions/${submissionId}/attachments`, {
+    method: 'POST',
+    body: formData,
+  })
+}
+
+export function deleteSubmissionAttachment(teamId, submissionId, attachmentId) {
+  return apiRequest(
+    `/api/teams/${teamId}/submissions/${submissionId}/attachments/${attachmentId}`,
+    { method: 'DELETE' }
+  )
+}
+
+export function deleteTeamSubmission(teamId, submissionId) {
+  return apiRequest(`/api/teams/${teamId}/submissions/${submissionId}`, {
+    method: 'DELETE',
   })
 }
 

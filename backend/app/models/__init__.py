@@ -37,6 +37,7 @@ from app.models.tables import (
     User,
     VisibilityLevel,
     WorkSubmission,
+    WorkSubmissionAttachment,
 )
 
 __all__ = [
@@ -76,4 +77,5 @@ __all__ = [
     "User",
     "VisibilityLevel",
     "WorkSubmission",
+    "WorkSubmissionAttachment",
 ]

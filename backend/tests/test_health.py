@@ -29,6 +29,7 @@ def test_all_schema_tables_created(db_session):
         "task_transfer_requests",
         "contribution_records",
         "blog_posts",
+        "work_submission_attachments",
     }
     assert expected.issubset(tables)
-    assert len(Base.metadata.tables) == 14
+    assert len(Base.metadata.tables) == 15

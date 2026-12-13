@@ -4,10 +4,10 @@ This guide explains **everything that happens internally** on **Page 2: Team Wor
 
 ### Workspace Layout: 4 In-Page Sub-Tabs (Keeping the 3-Tab Bottom Bar Unchanged)
 TeamFlow preserves the **3-tab floating bottom navigation bar** (`Teams`, `Workspace`, `Profile`) and organizes **Page 2: Workspace** into **4 clean in-page sub-tabs** scoped to the currently selected `team_id`:
-1. **Overview & Work (`Implemented`)** — Team info & clickable member chips, Backup Leader / Recovery banner, existing **Work Submissions** (`work_submissions` with file uploads & review statuses), private chronological **Team Chat** (with Pin & three-dot menu), and chat-free **Recent Team Activity**.
-2. **Tasks (`[Approved — Planned]`)** — Unified task board combining **Self-Created (`self`)**, **Assigned (`assigned`)**, and **Free (`free`)** tasks, atomic Free Task claiming, direct completion with performer/approver attribution, Pause-and-Review task transfers, and 5-tier deadline alerts (`48h`, `24h`, `5h`, `1h`, and urgent `10m` danger-sign animation).
-3. **Contributions (`[Approved — Planned]`)** — Project-specific, append-only member contribution ledger obeying `contributions_public` privacy (default `false`, Owner always sees all).
-4. **Team Blog (`[Approved — Planned]`)** — Full CRUD team blog (`allow_member_blogs` default `true`) with Owner/Manager moderation and author ownership.
+1. **Overview & Work** — Team info & clickable member chips, Backup Leader / Recovery banner, **Work Submissions** (supporting multiple independent attachments stored in Cloudinary for images & local storage for non-images, plus review statuses), private chronological **Team Chat** (with Pin & three-dot menu), and chat-free **Recent Team Activity**.
+2. **Tasks (`frontend/src/components/Workspace/TasksTab.jsx`)** — Unified task board combining **Self-Created (`self`)**, **Assigned (`assigned`)**, and **Free (`free`)** tasks, atomic Free Task claiming, member **Submit for Review** vs. Owner/Manager completion with performer/approver attribution, Pause-and-Review task transfers, and 5-tier deadline alerts (`48h`, `24h`, `5h`, `1h`, and urgent `10m` danger-sign animation).
+3. **Contributions (`frontend/src/components/Workspace/ContributionsTab.jsx`)** — Project-specific, append-only member contribution ledger obeying `contributions_public` privacy (default `false`, Owner always sees all).
+4. **Team Blog (`frontend/src/components/Workspace/BlogTab.jsx`)** — Full CRUD team blog (`allow_member_blogs` default `true`) with Owner/Manager moderation and author ownership.
 
 ### How Workspace Modules Interact
 - **Work Submissions (`work_submissions`) stay completely intact** inside **Overview & Work** and continue powering Personal Work Analysis on Page 3 (`profiles.md`), while also appending entries (`work_submitted` / `work_completed`) to `contribution_records`.
@@ -125,48 +125,39 @@ Three `useEffect` hooks run automatically inside `frontend/src/pages/Workspace/W
 
 ---
 
-### 5. Attach File (optional) Picker (Inside Work Submission Form)
-- **Frontend location:** `frontend/src/pages/Workspace/WorkspacePage.jsx` (`<input type="file" ref={fileInputRef} />` wrapped by `<label className="file-picker-label">`)
-- **Change handler:** `onChange={(e) => setWorkFile(e.target.files?.[0] || null)}`
+### 5. Attach Files (optional, Multiple) Picker (Inside Work Submission Form)
+- **Frontend location:** `frontend/src/pages/Workspace/WorkspacePage.jsx` (`<input type="file" multiple ref={fileInputRef} />` wrapped by `<label className="file-picker-label">`)
+- **Change handler:** `onChange={(e) => setWorkFiles(Array.from(e.target.files || []))}`
 - **API endpoint:** None yet! (Frontend-only until you click **Submit Work**.)
 - **How it works:**
-  - The real `<input type="file">` is hidden via CSS (`display: none`), and the styled button `<span>` inside `<label>` opens your computer's file browser when clicked.
-  - Choosing a file stores the browser `File` object in React state (`workFile`) and changes the button text to `"Attached: <filename>"`.
+  - You can select **one or multiple files** at once (images and/or documents). Choosing files stores the array in React state (`workFiles`) and shows the count/filename on the button.
 
 ---
 
-### 6. Submit Work Button (Work Submission Form)
-- **Frontend location:** `frontend/src/pages/Workspace/WorkspacePage.jsx` (`<form onSubmit={handleSubmitWork}>`, `<button type="submit">Submit Work</button>`)
-- **Click handler:** `handleSubmitWork` in `frontend/src/pages/Workspace/WorkspacePage.jsx`
-- **Frontend service function:** `submitTeamWork(teamId, { title, description, attachment })` in `frontend/src/services/workspace.js`
-- **API endpoint:** `POST /api/teams/{team_id}/submissions` (sent as `multipart/form-data`, NOT JSON!)
-- **Why `FormData` instead of JSON?** Regular JSON can only carry text and numbers; it cannot directly upload binary files (like PDFs, ZIPs, or images). In `services/workspace.js`, `submitTeamWork` packs `title`, `description`, and optional `attachment` into a `FormData` object. `apiRequest()` detects `body instanceof FormData` and lets the browser set the `multipart/form-data` boundary header automatically.
-- **Backend route & controller:** `create_submission()` in `backend/app/controller/workspace.py` (receives `title: str = Form(...)`, `description: str = Form(...)`, `attachment: UploadFile | None = File(default=None)`)
-- **Repository functions:**
-  1. `create_submission_record()` in `backend/app/repo/workspace_repo.py`
-  2. `get_team_and_membership()` in `backend/app/repo/auth_repo.py`
-  3. `save_upload()` in `backend/app/repo/auth_repo.py` (only if a file was attached)
-- **Database tables accessed:** `team_members` (SELECT), `work_submissions` (INSERT)
-- **Step-by-step execution:**
-  1. Frontend checks that both `workTitle` and `workDesc` are at least 2 characters, then sets `submittingWork = true`.
-  2. Backend verifies you belong to the team (`get_team_and_membership`).
-  3. If a file is attached, `save_upload()` checks:
-     - File extension is in `ALLOWED_ATTACHMENT_EXTENSIONS` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`, `.doc`, `.docx`, `.txt`, `.md`, `.csv`, `.zip`, `.pptx`, `.xlsx`).
-     - File is non-empty and under `15 MB` (`MAX_ATTACHMENT_BYTES`).
-     - Saves the file to disk at `backend/uploads/attachments/<random_hex><ext>` (using a random name so two files with the same name never overwrite each other!) and returns `("/uploads/attachments/...", original_clean_name)`.
-  4. Inserts a new row in `work_submissions` with `status = 'pending'` and `submitted_at = now()`, then commits.
-- **Response:** HTTP `201 Created` returning `SubmissionResponse`.
-- **Frontend result:** Clears title, description, and file input (`fileInputRef.current.value = ''`), displays `"Work submitted to your team workspace!"`, and silently reloads workspace data so the new submission appears in both **Work Submissions** and **Recent Team Activity**.
+### 6. Submit Work & Multiple Independent Attachments (Cloudinary Lifecycle Rule)
+- **Frontend location:** `frontend/src/pages/Workspace/WorkspacePage.jsx` (`<form onSubmit={handleSubmitWork}>`, `<button type="submit">Submit Work</button>`, plus `+ Add File` and `×` remove buttons on each submission card)
+- **Click handlers:** `handleSubmitWork`, `handleAppendAttachments`, and `handleRemoveAttachment` in `WorkspacePage.jsx`
+- **Frontend service functions:** `submitTeamWork`, `addSubmissionAttachments`, `deleteSubmissionAttachment`, and `deleteTeamSubmission` in `frontend/src/services/workspace.js`
+- **API endpoints:**
+  - `POST /api/teams/{team_id}/submissions` (`multipart/form-data`, accepts single `attachment` or multiple `attachments`)
+  - `POST /api/teams/{team_id}/submissions/{submission_id}/attachments` (author appends additional independent attachments to an existing submission)
+  - `DELETE /api/teams/{team_id}/submissions/{submission_id}/attachments/{attachment_id}` (author, Owner, or Manager explicitly removes one attachment)
+  - `DELETE /api/teams/{team_id}/submissions/{submission_id}` (author, Owner, or Manager permanently deletes a submission and cleans up its Cloudinary image attachments)
+- **Backend controller & repo:** `controller/workspace.py` → `create_submission_record`, `append_submission_attachments`, `remove_submission_attachment`, `delete_submission_record` in `backend/app/repo/workspace_repo.py` → `upload_image_asset` / `delete_image_asset` / `save_upload` in `backend/app/repo/auth_repo.py`
+- **Database tables accessed:** `team_members` (SELECT), `work_submissions` (INSERT/DELETE), `work_submission_attachments` (INSERT/DELETE), `contribution_records` (INSERT `work_submitted`)
+- **IMPORTANT — Why Work Submission Attachments NEVER Auto-Replace Old Files:**
+  - Unlike **Profile Pictures** and **Background Images** (which automatically delete the previous Cloudinary asset on replacement), **Work Submission Attachments are strictly additive**:
+    1. Every uploaded image attachment (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, max `15 MB`) is uploaded to Cloudinary (`teamflow/attachments`) and stored as its own row in MySQL `work_submission_attachments` with its own `url` and `public_id`.
+    2. Non-image attachments (`.pdf`, `.doc`, `.docx`, `.txt`, `.md`, `.csv`, `.zip`, `.pptx`, `.xlsx`) are saved locally under `/uploads/attachments/`.
+    3. Uploading a new attachment (either on a new submission or via `+ Add File` on an existing submission) **never replaces or deletes** any older attachment.
+    4. A Cloudinary attachment asset is deleted **only** when explicitly removed (`×` → `DELETE .../attachments/{attachment_id}`) or when its parent submission/team is permanently deleted — and never across another user's or entity's assets.
+- **Response:** HTTP `201 Created` (create/append) or `200 OK` (remove attachment) returning `SubmissionResponse` with full `attachments` list; `204 No Content` on permanent submission delete.
 
 ---
 
-### 7. Attachment Download Link (Inside a Submitted Work Card)
-- **Frontend location:** `frontend/src/pages/Workspace/WorkspacePage.jsx` (`<a href={resolveAssetUrl(sub.attachment_url)} target="_blank">`)
-- **Click handler:** Standard browser `<a target="_blank">` link (no custom JavaScript handler)
-- **API / Static URL:** `GET /uploads/attachments/<stored_filename>`
-- **Backend handler:** `app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")` in `backend/app/main.py` (forwarded from port 5173 to 8000 by `frontend/vite.config.js`)
-- **Database tables accessed:** None (serves the file directly from `backend/uploads/attachments/`).
-- **Frontend result:** Opens or downloads the uploaded file in a new browser tab.
+### 7. Attachment Links (Inside a Submitted Work Card)
+- **Frontend location:** `frontend/src/pages/Workspace/WorkspacePage.jsx` (renders every item in `sub.attachments` via `<a href={resolveAssetUrl(att.url)} target="_blank">`)
+- **How URLs resolve:** `resolveAssetUrl()` in `frontend/src/services/api.js` leaves `https://res.cloudinary.com/...` image URLs untouched so they load directly from Cloudinary CDN, while local `/uploads/attachments/...` document URLs route through FastAPI's `StaticFiles` mount.
 
 ---
 
@@ -270,11 +261,11 @@ Three `useEffect` hooks run automatically inside `frontend/src/pages/Workspace/W
 
 ---
 
-## Newly Approved Workspace Sub-Tabs (`[Approved — Planned]`)
+## Workspace Sub-Tabs (`Tasks`, `Contributions`, `Team Blog`)
 
-> These three sub-tabs extend `WorkspacePage.jsx`, `controller/workspace.py`, `repo/workspace_repo.py`, `dtos/workspace.py`, and `models/tables.py` without modifying existing `work_submissions` or `messages` functionality.
+> These three sub-tabs live in `frontend/src/components/Workspace/` (`TasksTab.jsx`, `ContributionsTab.jsx`, `BlogTab.jsx`) and connect to `controller/workspace.py` and `repo/workspace_repo.py` without modifying existing `work_submissions` or `messages` workflows.
 
-### 12. Sub-Tab 2: Tasks — Self-Created, Assigned & Free Tasks `[Approved — Planned]`
+### 12. Sub-Tab 2: Tasks — Self-Created, Assigned & Free Tasks
 
 All three task types live together in the **Tasks** sub-tab with clear `task_type` badges (`Self`, `Assigned`, `Free`) and filter pills (`All`, `Self`, `Assigned`, `Free`, `Mine`):
 
@@ -303,7 +294,7 @@ All three task types live together in the **Tasks** sub-tab with clear `task_typ
 
 ---
 
-### 13. Sub-Tab 3: Member Contribution Tracking & Privacy `[Approved — Planned]`
+### 13. Sub-Tab 3: Member Contribution Tracking & Privacy
 - **API endpoint:** `GET /api/teams/{team_id}/contributions` (optional `?user_id=`)
 - **Per-Team Isolation:** Every row in `contribution_records` is linked to `(team_id, user_id)` so contributions in Project A stay completely separate from Project B.
 - **Tracked Activities:** Completed tasks (`task_completed`), preserved pre-transfer task progress (`task_partial_progress`), work submissions (`work_submitted` / `work_completed`), and published blog posts (`blog_published`).
@@ -316,7 +307,7 @@ All three task types live together in the **Tasks** sub-tab with clear `task_typ
 
 ---
 
-### 14. Sub-Tab 4: Team Blog & Permission System `[Approved — Planned]`
+### 14. Sub-Tab 4: Team Blog & Permission System
 - **API endpoints:** `GET /api/teams/{team_id}/blog`, `POST /api/teams/{team_id}/blog`, `PATCH /api/teams/{team_id}/blog/{post_id}`, `DELETE /api/teams/{team_id}/blog/{post_id}`
 - **Permissions (`teams.allow_member_blogs`, default `true`):**
   - **Read:** Any member of `team_id` (`403` for non-members).
@@ -326,7 +317,7 @@ All three task types live together in the **Tasks** sub-tab with clear `task_typ
 
 ---
 
-### 15. UI Animations & Interactive Feedback in Workspace `[Approved — Planned]`
+### 15. UI Animations & Interactive Feedback in Workspace
 - Lightweight GPU-accelerated CSS transitions (`transform` / `opacity`, `150ms–320ms`, guarded by `@media (prefers-reduced-motion: reduce)`):
   - **Task creation & new blog post:** Smooth card entrance slide/fade (`.tf-anim-enter`).
   - **Task completion:** Crisp checkmark pop and subtle emerald pulse (`.tf-anim-complete`).
@@ -346,8 +337,11 @@ All three task types live together in the **Tasks** sub-tab with clear `task_typ
 | Recover Leadership | `Implemented` | `WorkspacePage.jsx:handleRecoverLeadership` | `POST /api/teams/{id}/recover-leadership` | `teams.recover_leadership` → `team_repo.recover_team_leadership` |
 | All Team / Mine Pills | `Implemented` | `WorkspacePage.jsx:setShowMineOnly` | `GET /api/teams/{id}/submissions[?mine_only=true]` | `workspace.list_team_submissions` → `workspace_repo.list_submissions` |
 | Attach File Picker | `Implemented` | `WorkspacePage.jsx:setWorkFile` | *(Frontend state until submit)* | — |
-| Submit Work | `Implemented` | `WorkspacePage.jsx:handleSubmitWork` | `POST /api/teams/{id}/submissions` (`FormData`) | `workspace.create_submission` → `workspace_repo.create_submission_record` + `auth_repo.save_upload` |
-| Attachment Link | `Implemented` | `WorkspacePage.jsx` (`<a target="_blank">`) | `GET /uploads/attachments/<file>` | FastAPI `StaticFiles` in `main.py` |
+| Submit Work (1 or Multiple Files) | `Implemented` | `WorkspacePage.jsx:handleSubmitWork` | `POST /api/teams/{id}/submissions` (`FormData`) | `workspace.create_submission` → `workspace_repo.create_submission_record` + Cloudinary/local |
+| Append More Attachments (`+ Add File`) | `Implemented` | `WorkspacePage.jsx:handleAppendAttachments` | `POST /api/teams/{id}/submissions/{sid}/attachments` | `workspace.add_submission_attachments` → `workspace_repo.append_submission_attachments` |
+| Explicitly Remove Attachment (`×`) | `Implemented` | `WorkspacePage.jsx:handleRemoveAttachment` | `DELETE /api/teams/{id}/submissions/{sid}/attachments/{aid}` | `workspace.delete_submission_attachment` → `workspace_repo.remove_submission_attachment` |
+| Delete Submission Permanently | `Implemented` | `services/workspace.js:deleteTeamSubmission` | `DELETE /api/teams/{id}/submissions/{sid}` | `workspace.delete_submission` → `workspace_repo.delete_submission_record` |
+| Attachment Link | `Implemented` | `WorkspacePage.jsx` (`<a target="_blank">`) | Cloudinary HTTPS CDN (images) or `/uploads/attachments/<file>` | Cloudinary / FastAPI `StaticFiles` |
 | Status Chips (`pending`/`reviewed`/`completed`) | `Implemented` | `WorkspacePage.jsx:handleStatusChange` | `PATCH /api/teams/{id}/submissions/{sid}` | `workspace.update_submission_status` → `workspace_repo.update_submission_record` |
 | Chat Refresh Button | `Implemented` | `WorkspacePage.jsx:loadWorkspaceData` | Same 4 `GET` workspace endpoints | `teams` & `workspace` controllers |
 | Send Message | `Implemented` | `WorkspacePage.jsx:handleSendMessage` | `POST /api/teams/{id}/messages` | `workspace.send_team_message` → `workspace_repo.create_message` |
@@ -356,13 +350,13 @@ All three task types live together in the **Tasks** sub-tab with clear `task_typ
 | Unsend Message | `Implemented` | `WorkspacePage.jsx:handleUnsendMessage` | `POST /api/teams/{id}/messages/{mid}/unsend` | `workspace.unsend_team_message` → `workspace_repo.unsend_message` |
 | Delete Message | `Implemented` | `WorkspacePage.jsx:handleDeleteMessage` | `DELETE /api/teams/{id}/messages/{mid}` | `workspace.delete_team_message` → `workspace_repo.delete_message` |
 | Jump to Pinned Message | `Implemented` | `WorkspacePage.jsx:scrollToMessage` | *(Frontend scroll only)* | — |
-| List / Filter Tasks (`self`/`assigned`/`free`) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `GET /api/teams/{id}/tasks` | `workspace.list_team_tasks` → `workspace_repo.list_tasks` |
-| Create Task (`self`/`assigned`/`free`) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/tasks` | `workspace.create_team_task` → `workspace_repo.create_task` |
-| Edit Task / Update Status / Mark Completed | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `PATCH /api/teams/{id}/tasks/{tid}` | `workspace.update_team_task` → `workspace_repo.update_task` |
-| Claim Free Task (Atomic) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/tasks/{tid}/claim` | `workspace.claim_free_task` → `workspace_repo.claim_task_atomic` |
-| Delete Permitted Task | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `DELETE /api/teams/{id}/tasks/{tid}` | `workspace.delete_team_task` → `workspace_repo.delete_task` |
-| Request Task Transfer (Auto-Pause) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/tasks/{tid}/transfer-requests` | `workspace.request_task_transfer` → `workspace_repo.create_transfer_request` |
-| List Task Transfer Queue | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `GET /api/teams/{id}/task-transfers` | `workspace.list_task_transfers` → `workspace_repo.list_transfer_requests` |
-| Approve / Reject Task Transfer | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/task-transfers/{rid}/approve` & `/reject` | `workspace.approve_task_transfer` / `reject_task_transfer` |
-| View Team Contributions | `Planned` | `WorkspacePage.jsx` *(Contributions sub-tab)* | `GET /api/teams/{id}/contributions` | `workspace.get_team_contributions` → `workspace_repo.list_contributions` |
-| Read / Create / Edit / Delete Team Blog | `Planned` | `WorkspacePage.jsx` *(Team Blog sub-tab)* | `GET`/`POST` `/api/teams/{id}/blog`, `PATCH`/`DELETE` `/api/teams/{id}/blog/{pid}` | `workspace` blog handlers → `workspace_repo` blog functions |
+| List / Filter Tasks (`self`/`assigned`/`free`) | `Implemented` | `TasksTab.jsx` | `GET /api/teams/{id}/tasks` | `workspace.list_team_tasks` → `workspace_repo.list_tasks` |
+| Create Task (`self`/`assigned`/`free`) | `Implemented` | `TasksTab.jsx:handleSaveTask` | `POST /api/teams/{id}/tasks` | `workspace.create_team_task` → `workspace_repo.create_task` |
+| Edit / Submit for Review / Mark Completed (Owner/Mgr) | `Implemented` | `TasksTab.jsx:handleStatusChange` | `PATCH /api/teams/{id}/tasks/{tid}` | `workspace.update_team_task` → `workspace_repo.update_task` |
+| Claim Free Task (Atomic) | `Implemented` | `TasksTab.jsx:handleClaim` | `POST /api/teams/{id}/tasks/{tid}/claim` | `workspace.claim_free_task` → `workspace_repo.claim_task_atomic` |
+| Delete Permitted Task | `Implemented` | `TasksTab.jsx:handleDeleteTask` | `DELETE /api/teams/{id}/tasks/{tid}` | `workspace.delete_team_task` → `workspace_repo.delete_task` |
+| Request Task Transfer (Auto-Pause) | `Implemented` | `TasksTab.jsx:handleSubmitTransfer` | `POST /api/teams/{id}/tasks/{tid}/transfer-requests` | `workspace.request_task_transfer` → `workspace_repo.create_transfer_request` |
+| List Task Transfer Queue | `Implemented` | `TasksTab.jsx:loadData` | `GET /api/teams/{id}/task-transfers` | `workspace.list_task_transfers` → `workspace_repo.list_transfer_requests` |
+| Approve / Reject Task Transfer | `Implemented` | `TasksTab.jsx:handleReviewTransfer` | `POST /api/teams/{id}/task-transfers/{rid}/approve` & `/reject` | `workspace.approve_task_transfer` / `reject_task_transfer` |
+| View Team Contributions | `Implemented` | `ContributionsTab.jsx` | `GET /api/teams/{id}/contributions` | `workspace.get_team_contributions` → `workspace_repo.list_contributions` |
+| Read / Create / Edit / Delete Team Blog | `Implemented` | `BlogTab.jsx` | `GET`/`POST` `/api/teams/{id}/blog`, `PATCH`/`DELETE` `/api/teams/{id}/blog/{pid}` | `workspace` blog handlers → `workspace_repo` blog functions |

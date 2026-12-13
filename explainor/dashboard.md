@@ -4,7 +4,7 @@ Welcome! This guide explains **what TeamFlow does, how all its features interact
 1. The **Main Dashboard Shell** (top bar, notification bell, adaptive background/card system, logout, floating 3-tab bottom navigation bar, UI animations, and frontend routing).
 2. **Page 1: Teams** (Create a Team, Join a Team, Pending Invitations, Host & Manage Teams, Team Feature Settings, Automatic Leadership Succession, and Your Teams).
 
-> **Implemented vs. Approved Planned Features:** Every existing control below matches the **actual code** currently running in TeamFlow. Newly approved next-phase capabilities (Tasks, Task Transfers, Contributions, Team Blog, Multi-Tier Deadline Alerts, Notification Preferences, and Team Settings toggles) are clearly tagged **`[Approved — Planned]`** and synchronized with `docs/REQUIREMENTS.md`.
+> **Current Codebase Status:** Every feature documented across `dashboard.md`, `works.md`, and `profiles.md` — including Tasks, Pause-and-Review Transfers, Contribution Tracking, Team Blog, Multi-Tier Deadline Alerts, Notification Preferences, Team Feature Toggles, and **Cloudinary Image Storage** (with category-specific replacement vs. multi-attachment preservation rules) — is **implemented and verified** in the live codebase.
 
 ---
 
@@ -16,7 +16,7 @@ Welcome! This guide explains **what TeamFlow does, how all its features interact
 - **Three Team Roles (`owner`, `manager`, `member`):**
   - **Owner (Team Leader):** Full control over the team — team details, role promotions/demotions, ownership transfers, team deletion, Automatic Leadership Succession configuration, `contributions_public` (default `false`), `allow_member_self_tasks` (default `true`), `allow_member_blogs` (default `true`), always viewing every member's contributions, plus all task & blog management powers.
   - **Manager (`role = 'manager'`):** Operational leader — invites/removes regular members, reviews work submissions, creates/edits/deletes Assigned & Free tasks, manages task assignments, approves/rejects task transfers, toggles `allow_member_blogs`, and moderates all team blog posts. Cannot perform Owner-only governance (deleting team, transferring ownership, changing roles, configuring succession, or toggling `contributions_public`/`allow_member_self_tasks`).
-  - **Member (`role = 'member'`):** Collaborates in the workspace — submits work deliverables, chats, claims Free tasks atomically, creates/edits/deletes their own uncompleted Self-Created tasks (when enabled), updates status/completes assigned tasks, requests task transfers when `in_progress`, publishes blog posts (when enabled, default `true`), and views their own contribution records (or everyone's if the Owner enables `contributions_public`).
+  - **Member (`role = 'member'`):** Collaborates in the workspace — submits work deliverables (with multiple independent attachments), chats, claims Free tasks atomically, creates/edits/deletes their own uncompleted Self-Created tasks (when enabled), starts tasks, submits tasks for **Review** (`review`), requests task transfers when `in_progress` (cannot mark tasks `completed` — only Owners and Managers approve completion), publishes blog posts (when enabled, default `true`), and views their own contribution records (or everyone's if the Owner enables `contributions_public`).
 
 ### How All TeamFlow Features Connect End-to-End
 1. **Teams & Leadership Succession → Workspace:** Creating a team makes you the `owner`; teammates join via invite code or explicit invitation Accept/Reject. Once a second member joins, a 15-minute **Backup Leader recommendation popup** prompts the owner to pick a backup leader. Meaningful leader actions across Teams and Workspace (updating settings, reviewing submissions, creating/deleting tasks, approving/rejecting transfers, managing chat) reset the leader's inactivity timer. If the owner stays inactive past `inactivity_days`, TeamFlow atomically transfers ownership to the backup leader (or activates authorized recovery if no backup was selected), preserving every task, submission, message, file, contribution, and blog post.
@@ -96,14 +96,14 @@ These elements wrap all three pages (`Teams`, `Workspace`, `Profile`).
 - **Frontend service functions:** `fetchNotifications()` and `markNotificationsRead()` in `frontend/src/services/profile.js`
 - **API endpoints:**
   - `GET /api/notifications` → `controller/profile.py:get_my_notifications` → `repo/profile_repo.py:list_notifications`
-  - `POST /api/notifications/read` → `controller/profile.py:read_all_notifications` → `repo/profile_repo.py:mark_notifications_read` *(Extended `[Approved — Planned]`: optionally accepts `{ notification_ids?: int[] }`, defaulting to marking all unread read)*
+  - `POST /api/notifications/read` → `controller/profile.py:read_all_notifications` → `repo/profile_repo.py:mark_notifications_read` *(optionally accepts `{ notification_ids?: int[] }`, defaulting to marking all unread read)*
 - **Database table accessed:** `notifications` (SELECT latest 30 + unread count; UPDATE `is_read = True` when opened)
 - **Step-by-step execution:**
-  1. Clicking the bell toggles the popover (`notifOpen`) showing all enabled notification categories: team invites, friend requests, submission status updates, leadership transfers/recovery alerts, and `[Approved — Planned]` task assignments, 5-tier deadline reminders (`48h`, `24h`, `5h`, `1h`, urgent `10m` with a prominent pulsing **danger-sign animation**), overdue warnings, task transfer requests/decisions, completions, and new blog posts.
+  1. Clicking the bell toggles the popover (`notifOpen`) showing all enabled notification categories: team invites, friend requests, submission status updates, leadership transfers/recovery alerts, task assignments, 5-tier deadline reminders (`48h`, `24h`, `5h`, `1h`, urgent `10m` with a prominent pulsing **danger-sign animation**), overdue warnings, task transfer requests/decisions, completions, and new blog posts.
   2. Every notification obeys your personal **Notification Preferences** (`users.notification_settings`, configured in Profile Settings — see `profiles.md`), including Leadership Succession / Recovery alerts under `team_activity`.
   3. If `unreadCount > 0`, it sends `POST /api/notifications/read` to mark unread notifications as read and clears the orange badge counter.
 
-### 1E. Lightweight UI Animations Across the Shell `[Approved — Planned]`
+### 1E. Lightweight UI Animations Across the Shell
 - **Design rule:** Uses subtle, GPU-accelerated native CSS keyframes (`transform` and `opacity` only, `150ms–320ms`) across `DashboardLayout.css`, `WorkspacePage.css`, and `ProfilePage.css` for notification badge pops, popover reveals, form feedback banners, task creation/completion/transfer transitions, blog post entrance, and the unmistakable **10-minute deadline danger-sign urgency animation**.
 - **Accessibility:** All animations respect `@media (prefers-reduced-motion: reduce)`, falling back cleanly to a static high-contrast danger indicator when reduced motion is enabled.
 
@@ -392,8 +392,8 @@ Before you even click a button, two `useEffect` hooks run in `frontend/src/pages
 ---
 
 ### 18. Save Team Details & Team Feature Toggles (Owner & Manager Rules)
-- **Frontend location:** `frontend/src/pages/Teams/TeamsPage.jsx` (`<form onSubmit={handleUpdateSettings}>`, `Save Team Details` button + `[Approved — Planned]` compact feature toggles inside Host & Manage Team Settings)
-- **Click handler:** `handleUpdateSettings`
+- **Frontend location:** `frontend/src/pages/Teams/TeamsPage.jsx` (`<form onSubmit={handleUpdateSettings}>`, `Save Team Details` button + compact feature toggles inside **Workspace Permissions & Visibility**)
+- **Click handlers:** `handleUpdateSettings` and `handleToggleTeamSetting`
 - **Frontend service function:** `updateTeam(teamId, payload)` in `frontend/src/services/teams.js`
 - **API endpoint:** `PATCH /api/teams/{team_id}` *(Reused & extended — no duplicate settings routes!)*
 - **Backend route & controller:** `update_team()` in `backend/app/controller/teams.py`
@@ -401,13 +401,15 @@ Before you even click a button, two `useEffect` hooks run in `frontend/src/pages
 - **Database tables accessed:** `teams` (SELECT, UPDATE)
 - **Existing fields (Owner only):**
   - `name` (trimmed >= 2 chars) and `description`.
-- **Newly Approved Team Settings Toggles `[Approved — Planned]`:**
+- **Team Feature Toggles:**
   - **`contributions_public`** (default `false`, **Owner only**): Controls whether regular members and managers can view all teammates' contribution records or strictly only their own.
   - **`allow_member_self_tasks`** (default `true`, **Owner only**): Controls whether regular members can create their own Self-Created tasks (`task_type = 'self'`).
   - **`allow_member_blogs`** (default `true`, **Owner & Manager**): Controls whether regular members can publish Team Blog posts (Owner & Manager can always publish and moderate all posts).
   - **Backend authorization:** If a `manager` attempts to edit `name`, `description`, `contributions_public`, or `allow_member_self_tasks`, the backend rejects the request with `403 Forbidden`. Regular members receive `403` for all fields.
+- **Team / Project Image API (Cloudinary):**
+  - `POST /api/teams/{team_id}/image` and `DELETE /api/teams/{team_id}/image` (Owner or Manager) upload/replace/delete a team logo or project image in Cloudinary (`teamflow/teams`), storing only `teams.image_url` and `teams.image_public_id` in MySQL and deleting the old Cloudinary asset only after the DB commit succeeds.
 - **Response:** HTTP `200 OK` returning `TeamSummaryResponse`.
-- **Frontend result:** Shows `"Team details updated."` and refreshes both the host panel and the Your Teams cards.
+- **Frontend result:** Shows `"Team details updated."` (or toggle feedback) and refreshes both the host panel and the Your Teams cards.
 
 ---
 
@@ -441,7 +443,8 @@ Before you even click a button, two `useEffect` hooks run in `frontend/src/pages
 - **API endpoint:** `DELETE /api/teams/{team_id}`
 - **Backend route & controller:** `delete_team()` in `backend/app/controller/teams.py`
 - **Repository function:** `delete_team_record()` in `backend/app/repo/team_repo.py`
-- **Database tables accessed:** `teams` (DELETE), plus automatic cascade delete on `team_members`, `team_invitations`, `work_submissions`, and `messages`
+- **Database tables accessed:** `teams` (DELETE), plus automatic cascade delete on `team_members`, `team_invitations`, `work_submissions`, `work_submission_attachments`, `messages`, `tasks`, `task_transfer_requests`, `contribution_records`, `blog_posts`, and `leadership_transfers`.
+- **Cloudinary Cleanup:** Before deleting the team, `delete_team_record()` collects `team.image_public_id` and all Cloudinary `public_id`s from that team's `work_submission_attachments` and deletes them gracefully after the MySQL commit succeeds.
 - **Why cascade delete matters:** In `backend/app/models/tables.py`, foreign keys on those child tables specify `ondelete="CASCADE"`. Deleting one row in `teams` automatically deletes all of that team's members, invites, submissions, and chat messages so no orphan records are left behind.
 - **Response:** HTTP `204 No Content`.
 - **Frontend result:** Shows `"Deleted <Team Name>."` and reloads your teams list.
@@ -458,8 +461,8 @@ Before you even click a button, two `useEffect` hooks run in `frontend/src/pages
 - **Repository function:** `update_succession_settings()` in `backend/app/repo/team_repo.py`
 - **Database tables accessed:** `teams` (SELECT, UPDATE), `team_members` (SELECT validation)
 - **How Meaningful Activity & Automatic Transfers Work Behind the Scenes:**
-  - `touch_leader_activity(db, team_id, user_id)` resets `teams.leader_last_active_at` ONLY when the current owner performs a genuine team/workspace mutation (updating team/succession settings, changing roles, inviting/removing members, submitting/reviewing work, sending/editing/unsending/deleting/pinning messages, and `[Approved — Planned]` creating/deleting tasks, editing task assignments, or approving/rejecting task transfers). Background `GET` requests, 10s chat polling, and popup dismissals **never** reset it.
-  - A 60-second background task (`_succession_watcher` in `backend/app/main.py`) plus on-demand checks in `list_user_teams` / `fetch_team_detail` call `evaluate_team_succession(db, team_id)` (and `[Approved — Planned]` also evaluates the 5-tier task deadline schedule).
+  - `touch_leader_activity(db, team_id, user_id)` resets `teams.leader_last_active_at` ONLY when the current owner performs a genuine team/workspace mutation (updating team/succession settings, changing roles, inviting/removing members, submitting/reviewing work, sending/editing/unsending/deleting/pinning messages, creating/deleting tasks, editing task assignments, approving/rejecting task transfers, or managing blog posts). Background `GET` requests, 10s chat polling, and popup dismissals **never** reset it.
+  - A 60-second background task (`_succession_watcher` in `backend/app/main.py`) plus on-demand checks in `list_user_teams` / `fetch_team_detail` call `evaluate_team_succession(db, team_id)` alongside `evaluate_due_task_deadlines(db)`.
   - Inside `evaluate_team_succession()`, MySQL locks the team row (`SELECT ... FOR UPDATE`), re-checks whether `now >= leader_last_active_at + inactivity_days` (preventing duplicate concurrent transfers), and if a valid backup leader exists, atomically transfers ownership via `_execute_atomic_leadership_transfer()` (ensuring strictly 1 active `owner`, preserving all submissions, tasks, contributions, blog posts, messages, files, and members, inserting a permanent `leadership_transfers` row with `transfer_type = 'automatic'`, and notifying every team member whose `team_activity` notification preference is enabled).
 - **Response:** HTTP `200 OK` returning updated `TeamDetailResponse`.
 - **Frontend result:** Shows `"Leadership succession settings saved."` and refreshes the team panel and cards.
