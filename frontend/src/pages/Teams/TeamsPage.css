@@ -1,0 +1,518 @@
+.teams-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.teams-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.teams-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  font-size: 13px;
+  color: var(--tf-text-secondary);
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.08);
+}
+
+.teams-pill strong {
+  color: var(--tf-text-primary);
+}
+
+.teams-pill--accent {
+  background: #fff7ed;
+  border-color: #fed7aa;
+  color: #c2410c;
+}
+
+.teams-pill--accent strong {
+  color: #c2410c;
+}
+
+.teams-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.teams-section-tag {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: var(--tf-accent-hover);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.teams-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.teams-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.join-code-row {
+  display: flex;
+  gap: 10px;
+}
+
+.join-code-row .tf-input {
+  flex: 1;
+}
+
+.invites-block {
+  margin-top: 20px;
+}
+
+.teams-subhead {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--tf-text-primary);
+}
+
+.invites-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.invite-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.invite-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.invite-item-info strong {
+  font-size: 14px;
+  color: var(--tf-text-primary);
+}
+
+.invite-item-info span {
+  font-size: 12.5px;
+  color: var(--tf-text-secondary);
+}
+
+.invite-item-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Host section */
+.host-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 20px;
+}
+
+.host-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.host-tab {
+  width: 100%;
+  text-align: left;
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  background: #f8f9fb;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.host-tab:hover {
+  background: #ffffff;
+  border-color: rgba(249, 115, 22, 0.35);
+}
+
+.host-tab--active {
+  background: #fff7ed;
+  border-color: rgba(249, 115, 22, 0.45);
+  box-shadow: 0 6px 16px -8px rgba(249, 115, 22, 0.35);
+}
+
+.host-tab-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--tf-text-primary);
+}
+
+.host-tab-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--tf-text-secondary);
+}
+
+.host-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.host-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.host-code-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tf-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.host-code-value {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--tf-accent-hover);
+  letter-spacing: 0.06em;
+}
+
+.host-code-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.host-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sent-invites {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sent-invites-label {
+  font-size: 12.5px;
+  color: var(--tf-text-secondary);
+}
+
+.sent-invites-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sent-invite-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  font-size: 12.5px;
+  color: #c2410c;
+  font-weight: 600;
+}
+
+.sent-invite-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0;
+}
+
+.member-manage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.member-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+.member-manage-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.member-manage-user strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--tf-text-primary);
+}
+
+.member-manage-user span {
+  font-size: 12px;
+  color: var(--tf-text-secondary);
+}
+
+.member-manage-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.member-role-select {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.owner-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.owner-danger-box {
+  justify-content: space-between;
+}
+
+.transfer-row {
+  display: flex;
+  gap: 8px;
+}
+
+.transfer-row .tf-select {
+  flex: 1;
+}
+
+/* Leadership Succession Controls & History */
+.succession-box {
+  padding: 16px;
+  border-radius: 18px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  gap: 14px;
+}
+
+.succession-box-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.succession-active-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tf-text-secondary);
+}
+
+.succession-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.inactivity-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inactivity-custom-input {
+  width: 78px;
+  padding: 6px 10px;
+  font-size: 13px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.transfer-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transfer-history-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.055);
+  font-size: 13px;
+}
+
+.transfer-history-reason {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--tf-text-secondary);
+}
+
+.transfer-history-time {
+  font-size: 11.5px;
+  color: var(--tf-text-muted);
+  white-space: nowrap;
+}
+
+/* My Teams Grid */
+.my-teams-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.my-team-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 20px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.my-team-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(249, 115, 22, 0.35);
+  box-shadow: 0 12px 24px -12px rgba(15, 23, 42, 0.12);
+}
+
+.my-team-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.my-team-card-top h3 {
+  margin: 0;
+  font-family: var(--tf-font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--tf-text-primary);
+}
+
+.my-team-card-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--tf-text-secondary);
+  line-height: 1.45;
+  flex: 1;
+}
+
+.my-team-card-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tf-text-secondary);
+}
+
+.my-team-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.my-team-code {
+  font-size: 12px;
+  font-weight: 600;
+  color: #4b5563;
+  background: #ffffff;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+@media (max-width: 960px) {
+  .teams-action-grid,
+  .host-layout,
+  .owner-controls-grid,
+  .succession-controls-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .my-teams-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .my-teams-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .join-code-row,
+  .transfer-row {
+    flex-direction: column;
+  }
+}

@@ -1,0 +1,75 @@
+:root {
+  --tf-bg: #ffffff;
+  --tf-surface: #ffffff;
+  --tf-input-bg: #f4f5f7;
+  --tf-input-bg-hover: #eef0f3;
+  --tf-input-bg-focus: #ffffff;
+
+  --tf-text-primary: #111827;
+  --tf-text-secondary: #6b7280;
+  --tf-text-muted: #9ca3af;
+
+  --tf-border: #e5e7eb;
+  --tf-border-subtle: rgba(17, 24, 39, 0.06);
+
+  --tf-accent: #f97316;
+  --tf-accent-hover: #ea580c;
+  --tf-accent-active: #c2410c;
+  --tf-accent-ring: rgba(249, 115, 22, 0.18);
+  --tf-accent-soft: #fff7ed;
+
+  --tf-error: #dc2626;
+  --tf-error-bg: #fef2f2;
+  --tf-error-border: #fca5a5;
+  --tf-error-ring: rgba(220, 38, 38, 0.14);
+
+  --tf-success: #047857;
+  --tf-success-bg: #ecfdf5;
+  --tf-success-border: #a7f3d0;
+
+  --tf-card-shadow:
+    0 2px 6px -1px rgba(15, 23, 42, 0.05),
+    0 18px 40px -12px rgba(15, 23, 42, 0.13),
+    0 40px 80px -20px rgba(15, 23, 42, 0.14),
+    0 0 0 1px rgba(15, 23, 42, 0.06);
+
+  --tf-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --tf-font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--tf-bg);
+  color: var(--tf-text-primary);
+  font-family: var(--tf-font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: light;
+}
+
+#root {
+  min-height: 100svh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+a {
+  color: inherit;
+}

@@ -1,0 +1,113 @@
+.tf-bottom-nav-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 20px;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.tf-bottom-nav {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+  max-width: 360px;
+  padding: 6px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  box-shadow:
+    0 4px 12px -2px rgba(15, 23, 42, 0.07),
+    0 20px 44px -12px rgba(15, 23, 42, 0.16);
+  pointer-events: auto;
+}
+
+.tf-bottom-nav-indicator {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  bottom: 6px;
+  width: calc((100% - 12px) / 3);
+  border-radius: 20px;
+  background: linear-gradient(180deg, #fff7ed 0%, #ffedd5 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(249, 115, 22, 0.2),
+    0 4px 12px -4px rgba(249, 115, 22, 0.28);
+  transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+  pointer-events: none;
+}
+
+.tf-bottom-nav-tab {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 9px 10px 8px;
+  border: none;
+  border-radius: 20px;
+  background: transparent;
+  color: #4b5563;
+  cursor: pointer;
+  transition:
+    color 0.22s ease,
+    transform 0.18s ease;
+}
+
+.tf-bottom-nav-tab:hover {
+  color: #111827;
+}
+
+.tf-bottom-nav-tab:active {
+  transform: scale(0.96);
+}
+
+.tf-bottom-nav-tab:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
+}
+
+.tf-bottom-nav-tab--active {
+  color: var(--tf-accent-hover);
+}
+
+.tf-bottom-nav-tab--active:hover {
+  color: var(--tf-accent-hover);
+}
+
+.tf-bottom-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.tf-bottom-nav-tab--active .tf-bottom-nav-icon {
+  transform: translateY(-1px) scale(1.06);
+}
+
+.tf-bottom-nav-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+@media (max-width: 480px) {
+  .tf-bottom-nav-wrap {
+    bottom: 14px;
+    padding: 0 14px;
+  }
+
+  .tf-bottom-nav {
+    max-width: 340px;
+  }
+}
