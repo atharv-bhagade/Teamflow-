@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,8 @@ from app.dtos.profile import (
     FriendRequestCreate,
     FriendRequestResponse,
     NotificationListResponse,
+    NotificationSettingsDTO,
+    NotificationsReadRequest,
     PersonalAnalyticsResponse,
     ProfileUpdateRequest,
     PublicProfileResponse,
@@ -238,6 +240,25 @@ def get_my_analytics(
     return profile_repo.compute_user_analytics(db, current_user.id, time_range)
 
 
+@router.get("/api/users/me/notifications/settings", response_model=NotificationSettingsDTO)
+def get_my_notification_settings(
+    current_user: User = Depends(get_current_user),
+) -> NotificationSettingsDTO:
+    return NotificationSettingsDTO(**profile_repo.get_effective_notification_settings(current_user))
+
+
+@router.patch("/api/users/me/notifications/settings", response_model=UserPublic)
+def update_my_notification_settings(
+    payload: NotificationSettingsDTO,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserPublic:
+    current_user.notification_settings = payload.model_dump(mode="json")
+    db.commit()
+    db.refresh(current_user)
+    return UserPublic.model_validate(current_user)
+
+
 @router.get("/api/notifications", response_model=NotificationListResponse)
 def get_my_notifications(
     current_user: User = Depends(get_current_user),
@@ -248,7 +269,10 @@ def get_my_notifications(
 
 @router.post("/api/notifications/read", status_code=status.HTTP_204_NO_CONTENT)
 def read_all_notifications(
+    payload: NotificationsReadRequest | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
-    profile_repo.mark_notifications_read(db, current_user)
+    profile_repo.mark_notifications_read(
+        db, current_user, payload.notification_ids if payload else None
+    )

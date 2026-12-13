@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
+import { BlogTab } from '../../components/Workspace/BlogTab'
+import { ContributionsTab } from '../../components/Workspace/ContributionsTab'
+import { TasksTab } from '../../components/Workspace/TasksTab'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
 import { fetchMyTeams, fetchTeamDetail, recoverTeamLeadership } from '../../services/teams'
@@ -54,6 +57,11 @@ export function WorkspacePage({
   const [loadingTeams, setLoadingTeams] = useState(true)
   const [loadingWorkspace, setLoadingWorkspace] = useState(false)
   const [feedback, setFeedback] = useState({ type: '', message: '' })
+  const [activeSubTab, setActiveSubTab] = useState('overview') // overview | tasks | contributions | blog
+
+  const handleSubTabFeedback = useCallback((type, message) => {
+    setFeedback({ type, message })
+  }, [])
 
   // Work submission state
   const [workTitle, setWorkTitle] = useState('')
@@ -520,8 +528,61 @@ export function WorkspacePage({
             </div>
           </section>
 
-          {/* Main 2-column Workspace Grid: Work Submissions + Chat */}
-          <div className="workspace-main-grid">
+          {/* 4 In-Page Workspace Sub-Tabs (Preserves 3-Tab Floating Bottom Nav) */}
+          <nav className="workspace-subtabs" role="tablist" aria-label="Workspace sections">
+            {[
+              { id: 'overview', label: 'Overview & Work' },
+              { id: 'tasks', label: 'Tasks' },
+              { id: 'contributions', label: 'Contributions' },
+              { id: 'blog', label: 'Team Blog' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === tab.id}
+                className={`workspace-subtab-btn ${
+                  activeSubTab === tab.id ? 'workspace-subtab-btn--active' : ''
+                }`}
+                onClick={() => setActiveSubTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+
+          {activeSubTab === 'tasks' && (
+            <TasksTab
+              key={`tasks-${teamDetail.id}`}
+              teamDetail={teamDetail}
+              currentUser={user}
+              onFeedback={handleSubTabFeedback}
+            />
+          )}
+
+          {activeSubTab === 'contributions' && (
+            <ContributionsTab
+              key={`contrib-${teamDetail.id}`}
+              teamDetail={teamDetail}
+              onFeedback={handleSubTabFeedback}
+              onTeamUpdated={() => loadWorkspaceData(activeTeamId, { silent: true })}
+            />
+          )}
+
+          {activeSubTab === 'blog' && (
+            <BlogTab
+              key={`blog-${teamDetail.id}`}
+              teamDetail={teamDetail}
+              currentUser={user}
+              onFeedback={handleSubTabFeedback}
+              onTeamUpdated={() => loadWorkspaceData(activeTeamId, { silent: true })}
+            />
+          )}
+
+          {activeSubTab === 'overview' && (
+            <>
+              {/* Main 2-column Workspace Grid: Work Submissions + Chat */}
+              <div className="workspace-main-grid tf-anim-enter">
             {/* B. Work Submissions */}
             <section className="tf-card workspace-submissions-card">
               <div className="tf-card-head">
@@ -959,6 +1020,8 @@ export function WorkspacePage({
               </ul>
             )}
           </section>
+            </>
+          )}
         </>
       )}
     </div>

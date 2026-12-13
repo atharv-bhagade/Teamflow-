@@ -644,6 +644,43 @@
   border: 1px solid rgba(15, 23, 42, 0.09);
 }
 
+.notif-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+}
+
+.notif-pref-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notif-pref-text strong {
+  font-size: 13px;
+  color: var(--tf-text-primary);
+}
+
+.notif-pref-text span {
+  font-size: 11.5px;
+  color: var(--tf-text-secondary);
+  line-height: 1.35;
+}
+
+.tf-toggle-checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--tf-accent);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
 /* Public Profile Header */
 .public-head-left {
   display: flex;

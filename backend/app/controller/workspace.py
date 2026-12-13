@@ -2,15 +2,24 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.dtos.workspace import (
+    BlogPostCreateRequest,
+    BlogPostResponse,
+    BlogPostUpdateRequest,
     MessageCreateRequest,
     MessageEditRequest,
     MessagePinRequest,
     MessageResponse,
     SubmissionResponse,
     SubmissionStatusUpdateRequest,
+    TaskCreateRequest,
+    TaskResponse,
+    TaskTransferCreateRequest,
+    TaskTransferResponse,
+    TaskUpdateRequest,
     TeamActivityItem,
+    TeamContributionsResponse,
 )
-from app.models import User, get_db
+from app.models import TaskStatus, TaskTransferStatus, TaskType, User, get_db
 from app.repo import workspace_repo
 from app.repo.auth_repo import get_current_user
 
@@ -138,3 +147,202 @@ def list_team_activity(
     db: Session = Depends(get_db),
 ) -> list[TeamActivityItem]:
     return workspace_repo.list_activity(db, team_id, current_user, limit)
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Tasks & Task Transfers
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/teams/{team_id}/tasks", response_model=list[TaskResponse])
+def list_team_tasks(
+    team_id: int,
+    task_type: TaskType | None = Query(default=None),
+    status_filter: TaskStatus | None = Query(default=None, alias="status"),
+    mine_only: bool = Query(default=False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[TaskResponse]:
+    return workspace_repo.list_tasks(
+        db,
+        team_id,
+        current_user,
+        task_type=task_type,
+        status_filter=status_filter,
+        mine_only=mine_only,
+    )
+
+
+@router.post(
+    "/api/teams/{team_id}/tasks",
+    response_model=TaskResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_team_task(
+    team_id: int,
+    payload: TaskCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskResponse:
+    return workspace_repo.create_task(db, team_id, current_user, payload)
+
+
+@router.patch("/api/teams/{team_id}/tasks/{task_id}", response_model=TaskResponse)
+def update_team_task(
+    team_id: int,
+    task_id: int,
+    payload: TaskUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskResponse:
+    return workspace_repo.update_task(
+        db, team_id, task_id, current_user, payload, set(payload.model_fields_set)
+    )
+
+
+@router.post("/api/teams/{team_id}/tasks/{task_id}/claim", response_model=TaskResponse)
+def claim_free_task(
+    team_id: int,
+    task_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskResponse:
+    return workspace_repo.claim_task_atomic(db, team_id, task_id, current_user)
+
+
+@router.delete(
+    "/api/teams/{team_id}/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_team_task(
+    team_id: int,
+    task_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    workspace_repo.delete_task(db, team_id, task_id, current_user)
+
+
+@router.post(
+    "/api/teams/{team_id}/tasks/{task_id}/transfer-requests",
+    response_model=TaskTransferResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def request_task_transfer(
+    team_id: int,
+    task_id: int,
+    payload: TaskTransferCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskTransferResponse:
+    return workspace_repo.create_transfer_request(db, team_id, task_id, current_user, payload)
+
+
+@router.get("/api/teams/{team_id}/task-transfers", response_model=list[TaskTransferResponse])
+def list_task_transfers(
+    team_id: int,
+    status_filter: TaskTransferStatus | None = Query(default=None, alias="status"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[TaskTransferResponse]:
+    return workspace_repo.list_transfer_requests(
+        db, team_id, current_user, status_filter=status_filter
+    )
+
+
+@router.post(
+    "/api/teams/{team_id}/task-transfers/{request_id}/approve",
+    response_model=TaskTransferResponse,
+)
+def approve_task_transfer(
+    team_id: int,
+    request_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskTransferResponse:
+    return workspace_repo.review_transfer_request(
+        db, team_id, request_id, current_user, approve=True
+    )
+
+
+@router.post(
+    "/api/teams/{team_id}/task-transfers/{request_id}/reject",
+    response_model=TaskTransferResponse,
+)
+def reject_task_transfer(
+    team_id: int,
+    request_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskTransferResponse:
+    return workspace_repo.review_transfer_request(
+        db, team_id, request_id, current_user, approve=False
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Member Contribution Tracking
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/teams/{team_id}/contributions", response_model=TeamContributionsResponse)
+def get_team_contributions(
+    team_id: int,
+    user_id: int | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TeamContributionsResponse:
+    return workspace_repo.list_contributions(
+        db, team_id, current_user, target_user_id=user_id
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Team Blog
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/teams/{team_id}/blog", response_model=list[BlogPostResponse])
+def list_team_blog(
+    team_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[BlogPostResponse]:
+    return workspace_repo.list_blog_posts(db, team_id, current_user, limit=limit)
+
+
+@router.post(
+    "/api/teams/{team_id}/blog",
+    response_model=BlogPostResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_team_blog_post(
+    team_id: int,
+    payload: BlogPostCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BlogPostResponse:
+    return workspace_repo.create_blog_post(db, team_id, current_user, payload)
+
+
+@router.patch("/api/teams/{team_id}/blog/{post_id}", response_model=BlogPostResponse)
+def update_team_blog_post(
+    team_id: int,
+    post_id: int,
+    payload: BlogPostUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BlogPostResponse:
+    return workspace_repo.update_blog_post(db, team_id, post_id, current_user, payload)
+
+
+@router.delete(
+    "/api/teams/{team_id}/blog/{post_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_team_blog_post(
+    team_id: int,
+    post_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    workspace_repo.delete_blog_post(db, team_id, post_id, current_user)

@@ -29,3 +29,7 @@ Thumbs.db
 .coverage
 htmlcov/
 
+# Local test-only demo credentials (never commit)
+demo_credentials.local.txt
+*.local.txt
+

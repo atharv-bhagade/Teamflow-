@@ -295,3 +295,77 @@ def test_no_backup_requires_authorized_recovery(client, db_session):
     assert len(history) == 1
     assert history[0]["transfer_type"] == "recovery"
 
+
+def test_team_feature_settings_owner_vs_manager_permissions(client):
+    owner, owner_h = register_and_get_headers(
+        client, full_name="Settings Owner", username="setowner", email="setowner@tf.dev"
+    )
+    mgr, mgr_h = register_and_get_headers(
+        client, full_name="Settings Manager", username="setmgr", email="setmgr@tf.dev"
+    )
+    mem, mem_h = register_and_get_headers(
+        client, full_name="Settings Member", username="setmem", email="setmem@tf.dev"
+    )
+
+    team = client.post(
+        "/api/teams",
+        json={"name": "Settings Team", "description": "Testing toggles"},
+        headers=owner_h,
+    ).json()
+    assert team["contributions_public"] is False
+    assert team["allow_member_blogs"] is True
+    assert team["allow_member_self_tasks"] is True
+
+    client.post("/api/teams/join", json={"invite_code": team["invite_code"]}, headers=mgr_h)
+    client.post("/api/teams/join", json={"invite_code": team["invite_code"]}, headers=mem_h)
+    client.patch(
+        f"/api/teams/{team['id']}/members/{mgr['id']}",
+        json={"role": "manager"},
+        headers=owner_h,
+    )
+
+    # Regular member cannot update any setting
+    assert (
+        client.patch(
+            f"/api/teams/{team['id']}", json={"allow_member_blogs": False}, headers=mem_h
+        ).status_code
+        == 403
+    )
+
+    # Manager CAN toggle allow_member_blogs
+    mgr_blog_res = client.patch(
+        f"/api/teams/{team['id']}", json={"allow_member_blogs": False}, headers=mgr_h
+    )
+    assert mgr_blog_res.status_code == 200
+    assert mgr_blog_res.json()["allow_member_blogs"] is False
+
+    # Manager CANNOT toggle owner-only settings (contributions_public, allow_member_self_tasks, name)
+    for forbidden_body in (
+        {"contributions_public": True},
+        {"allow_member_self_tasks": False},
+        {"name": "Hijacked Name"},
+    ):
+        assert (
+            client.patch(
+                f"/api/teams/{team['id']}", json=forbidden_body, headers=mgr_h
+            ).status_code
+            == 403
+        )
+
+    # Owner CAN update all settings
+    owner_res = client.patch(
+        f"/api/teams/{team['id']}",
+        json={
+            "contributions_public": True,
+            "allow_member_self_tasks": False,
+            "allow_member_blogs": True,
+        },
+        headers=owner_h,
+    )
+    assert owner_res.status_code == 200
+    body = owner_res.json()
+    assert body["contributions_public"] is True
+    assert body["allow_member_self_tasks"] is False
+    assert body["allow_member_blogs"] is True
+
+

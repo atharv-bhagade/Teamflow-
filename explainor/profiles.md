@@ -3,8 +3,10 @@
 This guide explains **everything that happens behind the scenes** on **Page 3: Profile & Work Analysis** AND when viewing **another user's Public Profile**.
 
 Both screens live in `frontend/src/pages/Profile/ProfilePage.jsx`:
-- `ProfilePage` — your own personal dashboard (Analytics, Profile Settings, Profile Visibility, Friends & User Search).
+- `ProfilePage` — your own personal dashboard (Analytics, Profile Settings with gear menu for **Change Visibility**, **Change Background**, and `[Approved — Planned]` **Notification Preferences**, plus Friends & User Search).
 - `PublicProfileView` — what you see when you click another user from User Search, Friends List, Incoming Requests, or Team Member Lists.
+
+> **How Profile Interacts With Teams & Workspace:** Your Personal Work Analysis calculates live metrics from `work_submissions`, `team_members`, `messages`, and `friends`; your **Background & Card Style** applies automatically across all 3 tabs without affecting any other user; your **9-Section Visibility** controls what teammates/friends can see when opening your profile from Teams or Workspace; and your **Notification Preferences** strictly control which alerts (task assignments, 5-tier deadlines, overdue alerts, task transfers, completions, team blog posts, and leadership succession/recovery alerts) are delivered to your Top Bar Notification Bell.
 
 
 ---
@@ -150,6 +152,29 @@ Charts are rendered by `SubmissionDonutChart` and `ProductivityTrendChart` in `f
   - **Database table:** `users` (UPDATE `appearance_settings`)
   - **Response:** HTTP `200 OK` returning updated `UserPublic`.
   - **Frontend result:** Calls `setUser(updated)`, closes the popup modal (`setAppearanceModalOpen(false)`), and updates `DashboardLayout` across **all 3 tabs** (`Teams`, `Workspace`, and `Profile`) automatically — including automatic text-contrast adaptation when translucent cards sit over dark colors or dark background images!
+
+---
+
+### 4C. Settings Gear Icon → Notification Preferences Modal `[Approved — Planned]`
+- **Frontend location:** `frontend/src/pages/Profile/ProfilePage.jsx`
+  - Inside the existing **Profile Settings** gear (`⚙️`) dropdown menu, coexisting cleanly as the 3rd option alongside **Change Visibility** and **Change Background**.
+  - Clicking **Notification Preferences** opens a centered modal with 7 independent toggle switches, **Cancel** / `×`, and **Save Preferences**.
+- **The 7 configurable notification categories (all default to `true`):**
+  1. `task_assigned` — New task assignments (and free-task claim confirmations).
+  2. `deadline_approaching` — Multi-tier deadline reminders (`48h`, `24h`, `5h`, `1h`, and urgent `10m` with danger-sign animation).
+  3. `task_overdue` — Tasks past their deadline that are not yet completed.
+  4. `task_transfer` — Incoming task transfer requests (for Owners/Managers) and transfer approval/rejection decisions (for members).
+  5. `task_completed` — Task completion updates.
+  6. `new_blog_post` — New posts published in any team blog you belong to.
+  7. `team_activity` — Other important team activities including team invitations, submission reviews, ownership transfers, and **Leadership Succession / Recovery alerts**.
+- **API endpoints:**
+  - `GET /api/users/me/notifications/settings` → `controller/profile.py:get_my_notification_settings` (also bundled inside `UserPublic` so settings load without extra round-trips)
+  - `PATCH /api/users/me/notifications/settings` → `controller/profile.py:update_my_notification_settings`
+- **Database table:** `users` (UPDATE `notification_settings` JSON column — isolated strictly to `current_user`'s row)
+- **Strict Backend Enforcement (How It Interacts With the Entire App):**
+  - Every notification across Teams, Workspace Tasks, Task Transfers, Team Blog, Deadlines, and Leadership Succession passes through `create_notification_if_enabled(db, user_id, category, notif_type, message, related_id)` in `repo/profile_repo.py`.
+  - If `users.notification_settings[category]` is `false`, the backend skips creating the notification row — **including Leadership Succession and Recovery alerts** under `team_activity` (user preferences are never bypassed).
+- **Frontend result:** Calls `setUser(updated)`, closes the modal, and shows a confirmation toast with a subtle CSS entrance animation.
 
 ---
 
@@ -323,6 +348,7 @@ Inside `build_public_profile()`:
 | Save Visibility | `ProfilePage.jsx:handleSaveVisibility` | `PATCH /api/users/me/visibility` | `profile.update_my_visibility` |
 | Upload Background Image | `ProfilePage.jsx:handleBackgroundUpload` | `POST /api/users/me/appearance/background` (`FormData`) | `profile.upload_background_image` → `auth_repo.save_upload` |
 | Save Style / Reset Default | `ProfilePage.jsx:handleSaveAppearance` / `handleResetAppearance` | `PATCH /api/users/me/appearance` | `profile.update_my_appearance` |
+| Notification Preferences *(Planned)* | `ProfilePage.jsx` *(Settings Gear → Notification Preferences modal)* | `GET` & `PATCH /api/users/me/notifications/settings` | `profile.get_my_notification_settings` / `update_my_notification_settings` |
 | Search Users | `ProfilePage.jsx:handleSearchUsers` | `GET /api/users/search?q=...` | `profile.search_users` → `profile_repo.search_registered_users` |
 | Add Friend | `ProfilePage.jsx:handleSendFriendRequest` | `POST /api/friends/requests` | `profile.send_friend_request` → `profile_repo.create_friend_request` |
 | Accept Request | `ProfilePage.jsx:handleAcceptRequest` | `POST /api/friends/requests/{id}/accept` | `profile.accept_friend_request` → `profile_repo.respond_friend_request` |

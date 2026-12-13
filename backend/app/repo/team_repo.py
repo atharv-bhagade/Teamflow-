@@ -31,6 +31,7 @@ from app.repo.auth_repo import (
     get_team_and_membership,
     require_team_roles,
 )
+from app.repo.profile_repo import create_notification_if_enabled
 
 CODE_ALPHABET = string.ascii_uppercase + string.digits
 RECOMMENDATION_COOLDOWN_MINUTES = 15
@@ -125,13 +126,14 @@ def _execute_atomic_leadership_transfer(
                 msg = f"You are now the leader of '{team.name}' ({reason})."
             else:
                 msg = f"Leadership of '{team.name}' transferred to {new_owner_name} ({reason})."
-            db.add(
-                Notification(
-                    user_id=m.user_id,
-                    type=notif_type,
-                    message=msg[:500],
-                    related_id=team.id,
-                )
+            create_notification_if_enabled(
+                db,
+                m.user_id,
+                "team_activity",
+                notif_type,
+                msg,
+                team.id,
+                user=m.user,
             )
 
 
@@ -171,23 +173,26 @@ def evaluate_team_succession(db: Session, team_id: int) -> bool:
         db.commit()
         return True
 
-    # No valid backup leader -> NEVER transfer automatically; notify team once for recovery
+    # No valid backup leader -> NEVER transfer automatically; notify team once for recovery (respecting preferences)
     if team.inactivity_alert_sent_at is None:
         team.inactivity_alert_sent_at = now
-        member_ids = db.scalars(
-            select(TeamMember.user_id).where(TeamMember.team_id == team.id)
+        members_list = db.scalars(
+            select(TeamMember)
+            .options(selectinload(TeamMember.user))
+            .where(TeamMember.team_id == team.id)
         ).all()
-        for uid in member_ids:
-            db.add(
-                Notification(
-                    user_id=uid,
-                    type="leader_inactive_recovery",
-                    message=(
-                        f"Leader of '{team.name}' has been inactive for {team.inactivity_days}+ days "
-                        "and no backup leader is set. Authorized leadership recovery is required."
-                    ),
-                    related_id=team.id,
-                )
+        for mem in members_list:
+            create_notification_if_enabled(
+                db,
+                mem.user_id,
+                "team_activity",
+                "leader_inactive_recovery",
+                (
+                    f"Leader of '{team.name}' has been inactive for {team.inactivity_days}+ days "
+                    "and no backup leader is set. Authorized leadership recovery is required."
+                ),
+                team.id,
+                user=mem.user,
             )
         db.commit()
     return False
@@ -245,6 +250,9 @@ def serialize_team_summary(
         leader_last_active_at=team.leader_last_active_at,
         needs_leadership_recovery=needs_recovery,
         can_recover_leadership=can_recover,
+        contributions_public=bool(team.contributions_public),
+        allow_member_blogs=bool(team.allow_member_blogs),
+        allow_member_self_tasks=bool(team.allow_member_self_tasks),
         created_at=team.created_at,
     )
 
@@ -301,6 +309,9 @@ def create_team_record(db: Session, owner: User, name: str, description: str) ->
         leader_last_active_at=team.leader_last_active_at,
         needs_leadership_recovery=False,
         can_recover_leadership=False,
+        contributions_public=bool(team.contributions_public),
+        allow_member_blogs=bool(team.allow_member_blogs),
+        allow_member_self_tasks=bool(team.allow_member_self_tasks),
         created_at=team.created_at,
         members=[
             TeamMemberResponse(
@@ -412,10 +423,33 @@ def fetch_team_detail(db: Session, team_id: int, user: User) -> TeamDetailRespon
 
 
 def update_team_record(
-    db: Session, team_id: int, user: User, name: str | None, description: str | None
+    db: Session,
+    team_id: int,
+    user: User,
+    name: str | None,
+    description: str | None,
+    *,
+    contributions_public: bool | None = None,
+    allow_member_self_tasks: bool | None = None,
+    allow_member_blogs: bool | None = None,
 ) -> TeamSummaryResponse:
     team, membership = get_team_and_membership(team_id, user, db)
-    require_team_roles(membership, {TeamRole.OWNER}, action="update team settings")
+    require_team_roles(
+        membership, {TeamRole.OWNER, TeamRole.MANAGER}, action="update team settings"
+    )
+
+    owner_only_requested = any(
+        val is not None
+        for val in (name, description, contributions_public, allow_member_self_tasks)
+    )
+    if membership.role == TeamRole.MANAGER and owner_only_requested:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Only the team owner can update team details, contribution visibility, "
+                "or member self-task permissions."
+            ),
+        )
 
     if name is not None:
         cleaned = name.strip()
@@ -424,6 +458,12 @@ def update_team_record(
         team.name = cleaned
     if description is not None:
         team.description = description.strip()
+    if contributions_public is not None:
+        team.contributions_public = contributions_public
+    if allow_member_self_tasks is not None:
+        team.allow_member_self_tasks = allow_member_self_tasks
+    if allow_member_blogs is not None:
+        team.allow_member_blogs = allow_member_blogs
 
     touch_leader_activity(db, team.id, user.id)
     db.commit()
@@ -748,13 +788,14 @@ def create_invitation(db: Session, team_id: int, identifier: str, actor: User) -
     )
     db.add(inv)
     db.flush()
-    db.add(
-        Notification(
-            user_id=invitee.id,
-            type="team_invite",
-            message=f"{actor.full_name} invited you to join '{team.name}'.",
-            related_id=inv.id,
-        )
+    create_notification_if_enabled(
+        db,
+        invitee.id,
+        "team_activity",
+        "team_invite",
+        f"{actor.full_name} invited you to join '{team.name}'.",
+        inv.id,
+        user=invitee,
     )
     touch_leader_activity(db, team_id, actor.id)
     db.commit()

@@ -236,6 +236,38 @@
   background: #fff7ed;
 }
 
+.tf-notif-btn--urgent {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #dc2626;
+}
+
+.tf-notif-item--urgent {
+  background: #fef2f2;
+  border: 1.5px solid #ef4444;
+  color: #991b1b;
+}
+
+.tf-notif-item--overdue {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #9f1239;
+}
+
+.tf-danger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  margin-bottom: 4px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
 .tf-notif-item p {
   margin: 0 0 3px;
 }
@@ -471,7 +503,12 @@
 .tf-shell--light-card-text .chat-bubble,
 .tf-shell--light-card-text .friend-row,
 .tf-shell--light-card-text .member-manage-row,
-.tf-shell--light-card-text .activity-row {
+.tf-shell--light-card-text .activity-row,
+.tf-shell--light-card-text .task-card,
+.tf-shell--light-card-text .transfer-card,
+.tf-shell--light-card-text .contrib-summary-card,
+.tf-shell--light-card-text .contrib-ledger-row,
+.tf-shell--light-card-text .blog-post-card {
   text-shadow: none;
 }
 
@@ -705,6 +742,87 @@
 @keyframes tf-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* Subtle GPU-accelerated UI animations (transform & opacity only) */
+@keyframes tf-enter-slide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tf-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tf-complete-pulse {
+  0% {
+    transform: scale(0.96);
+  }
+  50% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes tf-danger-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.025);
+    opacity: 0.86;
+  }
+}
+
+.tf-anim-enter {
+  animation: tf-enter-slide 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tf-anim-pop {
+  animation: tf-pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tf-anim-complete {
+  animation: tf-complete-pulse 0.3s ease both;
+}
+
+.tf-anim-danger-urgent {
+  animation: tf-danger-pulse 1.1s ease-in-out infinite;
+}
+
+.tf-alert {
+  animation: tf-enter-slide 0.2s ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tf-anim-enter,
+  .tf-anim-pop,
+  .tf-anim-complete,
+  .tf-anim-danger-urgent,
+  .tf-alert {
+    animation: none !important;
   }
 }
 

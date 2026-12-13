@@ -62,6 +62,40 @@ class TransferType(str, enum.Enum):
     RECOVERY = "recovery"
 
 
+class TaskType(str, enum.Enum):
+    SELF = "self"
+    ASSIGNED = "assigned"
+    FREE = "free"
+
+
+class TaskPriority(str, enum.Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class TaskStatus(str, enum.Enum):
+    TO_DO = "to_do"
+    IN_PROGRESS = "in_progress"
+    REVIEW = "review"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+
+
+class TaskTransferStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class ContributionActionType(str, enum.Enum):
+    TASK_COMPLETED = "task_completed"
+    TASK_PARTIAL_PROGRESS = "task_partial_progress"
+    WORK_SUBMITTED = "work_submitted"
+    WORK_COMPLETED = "work_completed"
+    BLOG_PUBLISHED = "blog_published"
+
+
 DEFAULT_VISIBILITY_SETTINGS: dict[str, str] = {
     "basic_info": VisibilityLevel.EVERYONE.value,
     "bio": VisibilityLevel.EVERYONE.value,
@@ -82,6 +116,16 @@ DEFAULT_APPEARANCE_SETTINGS: dict = {
     "card_border_color": "",
 }
 
+DEFAULT_NOTIFICATION_SETTINGS: dict[str, bool] = {
+    "task_assigned": True,
+    "deadline_approaching": True,
+    "task_overdue": True,
+    "task_transfer": True,
+    "task_completed": True,
+    "new_blog_post": True,
+    "team_activity": True,
+}
+
 
 class User(Base):
     __tablename__ = "users"
@@ -96,6 +140,7 @@ class User(Base):
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     visibility_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     appearance_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    notification_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
     )
@@ -150,6 +195,15 @@ class Team(Base):
     inactivity_alert_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    contributions_public: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    allow_member_blogs: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="1", nullable=False
+    )
+    allow_member_self_tasks: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="1", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
     )
@@ -181,6 +235,18 @@ class Team(Base):
     )
     leadership_transfers: Mapped[list["LeadershipTransfer"]] = relationship(
         "LeadershipTransfer", back_populates="team", cascade="all, delete-orphan"
+    )
+    tasks: Mapped[list["Task"]] = relationship(
+        "Task", back_populates="team", cascade="all, delete-orphan"
+    )
+    task_transfer_requests: Mapped[list["TaskTransferRequest"]] = relationship(
+        "TaskTransferRequest", back_populates="team", cascade="all, delete-orphan"
+    )
+    contribution_records: Mapped[list["ContributionRecord"]] = relationship(
+        "ContributionRecord", back_populates="team", cascade="all, delete-orphan"
+    )
+    blog_posts: Mapped[list["BlogPost"]] = relationship(
+        "BlogPost", back_populates="team", cascade="all, delete-orphan"
     )
 
 
@@ -423,3 +489,178 @@ class Notification(Base):
     )
 
     user: Mapped["User"] = relationship("User", back_populates="notifications")
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        Index("ix_tasks_team_status", "team_id", "status"),
+        Index("ix_tasks_team_type", "team_id", "task_type"),
+        Index("ix_tasks_team_assignee", "team_id", "assignee_id"),
+        Index("ix_tasks_deadline_status", "deadline", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    assignee_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    completed_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    task_type: Mapped[TaskType] = mapped_column(
+        Enum(TaskType, values_callable=lambda x: [e.value for e in x], name="task_type"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    priority: Mapped[TaskPriority] = mapped_column(
+        Enum(TaskPriority, values_callable=lambda x: [e.value for e in x], name="task_priority"),
+        default=TaskPriority.MEDIUM,
+        nullable=False,
+    )
+    status: Mapped[TaskStatus] = mapped_column(
+        Enum(TaskStatus, values_callable=lambda x: [e.value for e in x], name="task_status"),
+        default=TaskStatus.TO_DO,
+        nullable=False,
+    )
+    paused_from_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notified_thresholds: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    team: Mapped["Team"] = relationship("Team", back_populates="tasks")
+    created_by: Mapped["User | None"] = relationship("User", foreign_keys=[created_by_id])
+    assignee: Mapped["User | None"] = relationship("User", foreign_keys=[assignee_id])
+    completed_by: Mapped["User | None"] = relationship("User", foreign_keys=[completed_by_id])
+    transfer_requests: Mapped[list["TaskTransferRequest"]] = relationship(
+        "TaskTransferRequest", back_populates="task", cascade="all, delete-orphan"
+    )
+
+
+class TaskTransferRequest(Base):
+    __tablename__ = "task_transfer_requests"
+    __table_args__ = (
+        CheckConstraint("from_user_id <> to_user_id", name="ck_task_transfer_not_self"),
+        Index("ix_task_transfers_team_status", "team_id", "status"),
+        Index("ix_task_transfers_task_status", "task_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("tasks.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    from_user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    to_user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    progress_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[TaskTransferStatus] = mapped_column(
+        Enum(
+            TaskTransferStatus,
+            values_callable=lambda x: [e.value for e in x],
+            name="task_transfer_status",
+        ),
+        default=TaskTransferStatus.PENDING,
+        nullable=False,
+    )
+    reviewed_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
+    )
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="transfer_requests")
+    team: Mapped["Team"] = relationship("Team", back_populates="task_transfer_requests")
+    from_user: Mapped["User"] = relationship("User", foreign_keys=[from_user_id])
+    to_user: Mapped["User"] = relationship("User", foreign_keys=[to_user_id])
+    reviewed_by: Mapped["User | None"] = relationship("User", foreign_keys=[reviewed_by_id])
+
+
+class ContributionRecord(Base):
+    __tablename__ = "contribution_records"
+    __table_args__ = (
+        Index("ix_contributions_team_user_created", "team_id", "user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    approved_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    action_type: Mapped[ContributionActionType] = mapped_column(
+        Enum(
+            ContributionActionType,
+            values_callable=lambda x: [e.value for e in x],
+            name="contribution_action_type",
+        ),
+        nullable=False,
+    )
+    reference_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    reference_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(String(255), nullable=False)
+    points: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), index=True, nullable=False
+    )
+
+    team: Mapped["Team"] = relationship("Team", back_populates="contribution_records")
+    user: Mapped["User"] = relationship("User", foreign_keys=[user_id])
+    approved_by: Mapped["User | None"] = relationship("User", foreign_keys=[approved_by_id])
+
+
+class BlogPost(Base):
+    __tablename__ = "blog_posts"
+    __table_args__ = (Index("ix_blog_posts_team_created", "team_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    team_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("teams.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    author_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    team: Mapped["Team"] = relationship("Team", back_populates="blog_posts")
+    author: Mapped["User | None"] = relationship("User", foreign_keys=[author_id])

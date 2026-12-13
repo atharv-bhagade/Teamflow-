@@ -14,6 +14,9 @@ class TeamCreateRequest(BaseModel):
 class TeamUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
+    contributions_public: bool | None = None
+    allow_member_self_tasks: bool | None = None
+    allow_member_blogs: bool | None = None
 
 
 class JoinByCodeRequest(BaseModel):
@@ -62,6 +65,9 @@ class TeamSummaryResponse(BaseModel):
     leader_last_active_at: datetime
     needs_leadership_recovery: bool = False
     can_recover_leadership: bool = False
+    contributions_public: bool = False
+    allow_member_blogs: bool = True
+    allow_member_self_tasks: bool = True
     created_at: datetime
 
 

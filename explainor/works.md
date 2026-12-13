@@ -2,13 +2,18 @@
 
 This guide explains **everything that happens internally** on **Page 2: Team Workspace** (`frontend/src/pages/Workspace/WorkspacePage.jsx`).
 
-On this page, team members can:
-- Switch between teams they belong to
-- View team information and click members to open their profiles
-- Submit completed work with optional file attachments
-- Filter submissions (`All Team` vs `Mine`) and review/update statuses (`pending`, `reviewed`, `completed`)
-- Chat privately with team members in chronological order
-- Follow the live Recent Team Activity timeline
+### Workspace Layout: 4 In-Page Sub-Tabs (Keeping the 3-Tab Bottom Bar Unchanged)
+TeamFlow preserves the **3-tab floating bottom navigation bar** (`Teams`, `Workspace`, `Profile`) and organizes **Page 2: Workspace** into **4 clean in-page sub-tabs** scoped to the currently selected `team_id`:
+1. **Overview & Work (`Implemented`)** — Team info & clickable member chips, Backup Leader / Recovery banner, existing **Work Submissions** (`work_submissions` with file uploads & review statuses), private chronological **Team Chat** (with Pin & three-dot menu), and chat-free **Recent Team Activity**.
+2. **Tasks (`[Approved — Planned]`)** — Unified task board combining **Self-Created (`self`)**, **Assigned (`assigned`)**, and **Free (`free`)** tasks, atomic Free Task claiming, direct completion with performer/approver attribution, Pause-and-Review task transfers, and 5-tier deadline alerts (`48h`, `24h`, `5h`, `1h`, and urgent `10m` danger-sign animation).
+3. **Contributions (`[Approved — Planned]`)** — Project-specific, append-only member contribution ledger obeying `contributions_public` privacy (default `false`, Owner always sees all).
+4. **Team Blog (`[Approved — Planned]`)** — Full CRUD team blog (`allow_member_blogs` default `true`) with Owner/Manager moderation and author ownership.
+
+### How Workspace Modules Interact
+- **Work Submissions (`work_submissions`) stay completely intact** inside **Overview & Work** and continue powering Personal Work Analysis on Page 3 (`profiles.md`), while also appending entries (`work_submitted` / `work_completed`) to `contribution_records`.
+- **Tasks → Transfers → Contributions:** Completing any task records `task_completed` crediting the performer (`assignee_id`) and storing who marked completion (`completed_by_id` / `approved_by_id`). Approving an `in_progress` transfer snapshots `task_partial_progress` for the original member before handing off to the new assignee so prior work is never lost or miscredited.
+- **Tasks & Blog → Notifications:** New assignments, 5-tier deadline reminders, overdue warnings, transfer requests/decisions, completions, and published blog posts all pass through `create_notification_if_enabled()`, respecting every teammate's personal Notification Preferences (`profiles.md`).
+- **Owner Activity → Leadership Succession:** Meaningful Owner actions in Workspace (submissions, reviews, chat mutations, creating/deleting tasks, editing task assignments, approving/rejecting transfers) call `touch_leader_activity()` to reset the team's inactivity timer.
 
 ---
 
@@ -265,23 +270,99 @@ Three `useEffect` hooks run automatically inside `frontend/src/pages/Workspace/W
 
 ---
 
+## Newly Approved Workspace Sub-Tabs (`[Approved — Planned]`)
+
+> These three sub-tabs extend `WorkspacePage.jsx`, `controller/workspace.py`, `repo/workspace_repo.py`, `dtos/workspace.py`, and `models/tables.py` without modifying existing `work_submissions` or `messages` functionality.
+
+### 12. Sub-Tab 2: Tasks — Self-Created, Assigned & Free Tasks `[Approved — Planned]`
+
+All three task types live together in the **Tasks** sub-tab with clear `task_type` badges (`Self`, `Assigned`, `Free`) and filter pills (`All`, `Self`, `Assigned`, `Free`, `Mine`):
+
+1. **Create Task Form (`POST /api/teams/{team_id}/tasks`):**
+   - **Self-Created Task (`task_type = 'self'`):** Any team member can create a task for themselves (`assignee_id = current_user.id`) whenever `team.allow_member_self_tasks == true` (default `true`; toggled by Owner only via `PATCH /api/teams/{team_id}`). Owners and Managers can always create self-tasks.
+   - **Assigned Task (`task_type = 'assigned'`):** **Owner or Manager** selects a teammate, title, description, priority, and deadline. Backend verifies the assignee belongs to `team_id`, saves the task (`status = 'to_do'`), and sends a `task_assigned` notification (if enabled for that assignee).
+   - **Free Task (`task_type = 'free'`):** **Owner or Manager** publishes an open task with `assignee_id = NULL` into the claimable team pool.
+2. **Claim Free Task Button (`POST /api/teams/{team_id}/tasks/{task_id}/claim`):**
+   - Any team member can click **Claim** on an unclaimed Free Task.
+   - **Atomic Concurrency Guard:** The backend opens a database transaction and locks the task row with `SELECT ... FOR UPDATE`. If `assignee_id` is still `NULL`, it sets `assignee_id = current_user.id` and `claimed_at = now()` and commits (`200 OK`). If two members click Claim at the exact same millisecond, the second transaction sees `assignee_id IS NOT NULL` and immediately receives `409 Conflict` — preventing double-claiming.
+3. **Edit & Delete Task Controls (`PATCH` / `DELETE /api/teams/{team_id}/tasks/{task_id}`):**
+   - **Owner & Manager:** Can edit any field (title, description, priority, deadline, assignee), update status, and delete any task in the team.
+   - **Member:** Can edit (`title`, `description`, `priority`, `deadline`) and delete **only their own `self`-created tasks before completion** (`status != 'completed'`). Regular members receive `403 Forbidden` if they attempt to delete an `assigned` task, delete a `free` task (even after claiming it), delete a completed task, or change `assignee_id` / `task_type`.
+4. **Update Status, Submit for Review & Mark Completed (`PATCH /api/teams/{team_id}/tasks/{task_id}`):**
+   - Supported statuses: `to_do` → `in_progress` → `review` → `completed` (plus `paused` during pending transfer review, where all status changes are blocked with `409 Conflict`).
+   - **Member Submit vs. Leadership Completion:** Regular members (`member`) can start work, submit their task for **Review** (`review`), and request transfers — they **cannot** mark a task `completed` (`403 Forbidden`). Only **Owner or Manager** can mark a non-paused task `completed`, stamping `tasks.completed_at` and `tasks.completed_by_id = current_user.id`, and appending a `task_completed` row in `contribution_records` with `user_id = task.assignee_id` (performer) and `approved_by_id = current_user.id` (approver).
+5. **Pause-and-Review Task Transfer Workflow:**
+   - **Request Transfer (`POST /api/teams/{team_id}/tasks/{task_id}/transfer-requests`):** While a task is `in_progress`, the current assignee selects another teammate and submits an optional reason + progress summary. Inside an atomic transaction (`SELECT ... FOR UPDATE`), the backend **immediately sets `tasks.status = 'paused'`** (`paused_from_status = 'in_progress'`), inserts a `pending` row in `task_transfer_requests`, and notifies the Owner and Managers (`task_transfer`).
+   - **Approve Transfer (`POST /api/teams/{team_id}/task-transfers/{request_id}/approve` — Owner or Manager):** Inside an atomic row-locked transaction: (a) inserts a permanent `task_partial_progress` row in `contribution_records` crediting `from_user_id` (with `approved_by_id = reviewer.id`), (b) reassigns `tasks.assignee_id = to_user_id`, (c) resumes `tasks.status = 'in_progress'`, (d) marks the request `approved`, and (e) notifies both members. When the new assignee later completes the task, they receive credit only for their own completion phase — never overwriting the original member's preserved contribution history.
+   - **Reject Transfer (`POST /api/teams/{team_id}/task-transfers/{request_id}/reject` — Owner or Manager):** Marks the request `rejected`, keeps the original `assignee_id`, resumes `tasks.status = 'in_progress'`, and notifies the original member.
+6. **Multi-Tier Deadline Notification System (`48h`, `24h`, `5h`, `1h`, `10m` + `Overdue`):**
+   - The 60-second background watcher in `backend/app/main.py` scans uncompleted tasks with a `deadline` and `assignee_id` across 5 pre-deadline thresholds (`48h`, `24h`, `5h`, `1h`, `10m` under `deadline_approaching`) plus `overdue` (under `task_overdue`).
+   - **Deduplication:** Every sent threshold key is stored in `tasks.notified_thresholds` (JSON) so duplicates are never sent. Tasks created with less than 48h left pre-mark already-passed windows so they do not trigger retroactive alert storms.
+   - **Deadline Rescheduling:** Whenever a task's `deadline` is edited via `PATCH /api/teams/{team_id}/tasks/{task_id}`, future threshold keys are cleared from `notified_thresholds` so reminders adjust automatically to the new deadline.
+   - **10-Minute Danger-Sign Urgency Animation:** The `10m` reminder fires with `notif_type = 'deadline_urgent_10m'`, triggering a prominent animated warning triangle + high-contrast red/amber urgency indicator on both the task card and the notification bell alert.
+
+---
+
+### 13. Sub-Tab 3: Member Contribution Tracking & Privacy `[Approved — Planned]`
+- **API endpoint:** `GET /api/teams/{team_id}/contributions` (optional `?user_id=`)
+- **Per-Team Isolation:** Every row in `contribution_records` is linked to `(team_id, user_id)` so contributions in Project A stay completely separate from Project B.
+- **Tracked Activities:** Completed tasks (`task_completed`), preserved pre-transfer task progress (`task_partial_progress`), work submissions (`work_submitted` / `work_completed`), and published blog posts (`blog_published`).
+- **Backend Privacy Enforcement (`teams.contributions_public`, default `false`):**
+  - **Team Owner (`owner`):** Always sees every member's contribution summary and activity ledger.
+  - **Manager & Member when `contributions_public = false`:** Backend returns **strictly only** `current_user`'s own records; requesting another `?user_id=` returns `403 Forbidden`.
+  - **Manager & Member when `contributions_public = true`:** Everyone in the team can view all teammates' contribution records for that team.
+  - Only the **Owner** can toggle `contributions_public` via `PATCH /api/teams/{team_id}`.
+- **Immutability:** Deleting a task, transferring a task, or deleting a blog post never erases or reassigns historical rows in `contribution_records`.
+
+---
+
+### 14. Sub-Tab 4: Team Blog & Permission System `[Approved — Planned]`
+- **API endpoints:** `GET /api/teams/{team_id}/blog`, `POST /api/teams/{team_id}/blog`, `PATCH /api/teams/{team_id}/blog/{post_id}`, `DELETE /api/teams/{team_id}/blog/{post_id}`
+- **Permissions (`teams.allow_member_blogs`, default `true`):**
+  - **Read:** Any member of `team_id` (`403` for non-members).
+  - **Create:** **Owner** and **Manager** can always publish posts; regular **Members** can publish whenever `allow_member_blogs == true` (enabled by default for new teams). Both **Owner** and **Manager** can toggle `allow_member_blogs` via `PATCH /api/teams/{team_id}`.
+  - **Edit & Delete:** Post **authors** can always edit and delete their own posts (even if `allow_member_blogs` is later disabled). Both **Owner** and **Manager** can moderate (edit or delete) **any** post in the team.
+- **Cross-Feature Interactions:** Publishing a post appends `blog_published` to `contribution_records` and notifies teammates whose `new_blog_post` notification preference is enabled.
+
+---
+
+### 15. UI Animations & Interactive Feedback in Workspace `[Approved — Planned]`
+- Lightweight GPU-accelerated CSS transitions (`transform` / `opacity`, `150ms–320ms`, guarded by `@media (prefers-reduced-motion: reduce)`):
+  - **Task creation & new blog post:** Smooth card entrance slide/fade (`.tf-anim-enter`).
+  - **Task completion:** Crisp checkmark pop and subtle emerald pulse (`.tf-anim-complete`).
+  - **Task transfer & pause state:** Smooth status badge transition when pausing or resuming.
+  - **10-minute deadline alert:** Prominent pulsing danger-sign animation (`.tf-anim-danger-urgent`) with high-contrast warning triangle so imminent deadlines stand out immediately without blocking clicks.
+  - **Form submissions & notifications:** Gentle toast/banner entrance and badge pop (`.tf-anim-pop`).
+
+---
+
 ## Quick Reference Map for `works.md`
 
-| UI Element | Frontend File & Handler | API Endpoint | Backend Controller → Repo |
-| --- | --- | --- | --- |
-| Go to Teams (empty state) | `WorkspacePage.jsx` → `App.jsx:handleSelectTab` | *(Frontend only)* | — |
-| Active Team Dropdown | `WorkspacePage.jsx` → `App.jsx:setSelectedTeamId` | `GET /api/teams/{id}` + `/submissions` + `/messages` + `/activity` | `teams` & `workspace` controllers |
-| Member Chips | `WorkspacePage.jsx` → `App.jsx:handleViewProfile` | `GET /api/users/{id}/profile` *(via PublicProfileView)* | `profile.get_public_profile` → `profile_repo.build_public_profile` |
-| Recover Leadership (when overdue & no backup) | `WorkspacePage.jsx:handleRecoverLeadership` | `POST /api/teams/{id}/recover-leadership` | `teams.recover_leadership` → `team_repo.recover_team_leadership` |
-| All Team / Mine Pills | `WorkspacePage.jsx:setShowMineOnly` | `GET /api/teams/{id}/submissions[?mine_only=true]` | `workspace.list_team_submissions` → `workspace_repo.list_submissions` |
-| Attach File Picker | `WorkspacePage.jsx:setWorkFile` | *(Frontend state until submit)* | — |
-| Submit Work | `WorkspacePage.jsx:handleSubmitWork` | `POST /api/teams/{id}/submissions` (`FormData`) | `workspace.create_submission` → `workspace_repo.create_submission_record` + `auth_repo.save_upload` |
-| Attachment Link | `WorkspacePage.jsx` (`<a target="_blank">`) | `GET /uploads/attachments/<file>` | FastAPI `StaticFiles` in `main.py` |
-| Status Chips (`pending`/`reviewed`/`completed`) | `WorkspacePage.jsx:handleStatusChange` | `PATCH /api/teams/{id}/submissions/{sid}` | `workspace.update_submission_status` → `workspace_repo.update_submission_record` |
-| Chat Refresh Button | `WorkspacePage.jsx:loadWorkspaceData` | Same 4 `GET` workspace endpoints | `teams` & `workspace` controllers |
-| Send Message | `WorkspacePage.jsx:handleSendMessage` | `POST /api/teams/{id}/messages` | `workspace.send_team_message` → `workspace_repo.create_message` |
-| Pin / Unpin Message | `WorkspacePage.jsx:handleTogglePinMessage` | `PATCH /api/teams/{id}/messages/{mid}/pin` | `workspace.pin_team_message` → `workspace_repo.set_message_pin` |
-| Edit Message (5 min) | `WorkspacePage.jsx:handleSaveEdit` | `PATCH /api/teams/{id}/messages/{mid}` | `workspace.edit_team_message` → `workspace_repo.edit_message` |
-| Unsend Message | `WorkspacePage.jsx:handleUnsendMessage` | `POST /api/teams/{id}/messages/{mid}/unsend` | `workspace.unsend_team_message` → `workspace_repo.unsend_message` |
-| Delete Message | `WorkspacePage.jsx:handleDeleteMessage` | `DELETE /api/teams/{id}/messages/{mid}` | `workspace.delete_team_message` → `workspace_repo.delete_message` |
-| Jump to Pinned Message | `WorkspacePage.jsx:scrollToMessage` | *(Frontend scroll only)* | — |
+| UI Element / Feature | Status | Frontend File & Handler | API Endpoint | Backend Controller → Repo |
+| --- | --- | --- | --- | --- |
+| Go to Teams (empty state) | `Implemented` | `WorkspacePage.jsx` → `App.jsx:handleSelectTab` | *(Frontend only)* | — |
+| Active Team Dropdown | `Implemented` | `WorkspacePage.jsx` → `App.jsx:setSelectedTeamId` | `GET /api/teams/{id}` + `/submissions` + `/messages` + `/activity` | `teams` & `workspace` controllers |
+| Member Chips | `Implemented` | `WorkspacePage.jsx` → `App.jsx:handleViewProfile` | `GET /api/users/{id}/profile` *(via PublicProfileView)* | `profile.get_public_profile` → `profile_repo.build_public_profile` |
+| Recover Leadership | `Implemented` | `WorkspacePage.jsx:handleRecoverLeadership` | `POST /api/teams/{id}/recover-leadership` | `teams.recover_leadership` → `team_repo.recover_team_leadership` |
+| All Team / Mine Pills | `Implemented` | `WorkspacePage.jsx:setShowMineOnly` | `GET /api/teams/{id}/submissions[?mine_only=true]` | `workspace.list_team_submissions` → `workspace_repo.list_submissions` |
+| Attach File Picker | `Implemented` | `WorkspacePage.jsx:setWorkFile` | *(Frontend state until submit)* | — |
+| Submit Work | `Implemented` | `WorkspacePage.jsx:handleSubmitWork` | `POST /api/teams/{id}/submissions` (`FormData`) | `workspace.create_submission` → `workspace_repo.create_submission_record` + `auth_repo.save_upload` |
+| Attachment Link | `Implemented` | `WorkspacePage.jsx` (`<a target="_blank">`) | `GET /uploads/attachments/<file>` | FastAPI `StaticFiles` in `main.py` |
+| Status Chips (`pending`/`reviewed`/`completed`) | `Implemented` | `WorkspacePage.jsx:handleStatusChange` | `PATCH /api/teams/{id}/submissions/{sid}` | `workspace.update_submission_status` → `workspace_repo.update_submission_record` |
+| Chat Refresh Button | `Implemented` | `WorkspacePage.jsx:loadWorkspaceData` | Same 4 `GET` workspace endpoints | `teams` & `workspace` controllers |
+| Send Message | `Implemented` | `WorkspacePage.jsx:handleSendMessage` | `POST /api/teams/{id}/messages` | `workspace.send_team_message` → `workspace_repo.create_message` |
+| Pin / Unpin Message | `Implemented` | `WorkspacePage.jsx:handleTogglePinMessage` | `PATCH /api/teams/{id}/messages/{mid}/pin` | `workspace.pin_team_message` → `workspace_repo.set_message_pin` |
+| Edit Message (5 min) | `Implemented` | `WorkspacePage.jsx:handleSaveEdit` | `PATCH /api/teams/{id}/messages/{mid}` | `workspace.edit_team_message` → `workspace_repo.edit_message` |
+| Unsend Message | `Implemented` | `WorkspacePage.jsx:handleUnsendMessage` | `POST /api/teams/{id}/messages/{mid}/unsend` | `workspace.unsend_team_message` → `workspace_repo.unsend_message` |
+| Delete Message | `Implemented` | `WorkspacePage.jsx:handleDeleteMessage` | `DELETE /api/teams/{id}/messages/{mid}` | `workspace.delete_team_message` → `workspace_repo.delete_message` |
+| Jump to Pinned Message | `Implemented` | `WorkspacePage.jsx:scrollToMessage` | *(Frontend scroll only)* | — |
+| List / Filter Tasks (`self`/`assigned`/`free`) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `GET /api/teams/{id}/tasks` | `workspace.list_team_tasks` → `workspace_repo.list_tasks` |
+| Create Task (`self`/`assigned`/`free`) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/tasks` | `workspace.create_team_task` → `workspace_repo.create_task` |
+| Edit Task / Update Status / Mark Completed | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `PATCH /api/teams/{id}/tasks/{tid}` | `workspace.update_team_task` → `workspace_repo.update_task` |
+| Claim Free Task (Atomic) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/tasks/{tid}/claim` | `workspace.claim_free_task` → `workspace_repo.claim_task_atomic` |
+| Delete Permitted Task | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `DELETE /api/teams/{id}/tasks/{tid}` | `workspace.delete_team_task` → `workspace_repo.delete_task` |
+| Request Task Transfer (Auto-Pause) | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/tasks/{tid}/transfer-requests` | `workspace.request_task_transfer` → `workspace_repo.create_transfer_request` |
+| List Task Transfer Queue | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `GET /api/teams/{id}/task-transfers` | `workspace.list_task_transfers` → `workspace_repo.list_transfer_requests` |
+| Approve / Reject Task Transfer | `Planned` | `WorkspacePage.jsx` *(Tasks sub-tab)* | `POST /api/teams/{id}/task-transfers/{rid}/approve` & `/reject` | `workspace.approve_task_transfer` / `reject_task_transfer` |
+| View Team Contributions | `Planned` | `WorkspacePage.jsx` *(Contributions sub-tab)* | `GET /api/teams/{id}/contributions` | `workspace.get_team_contributions` → `workspace_repo.list_contributions` |
+| Read / Create / Edit / Delete Team Blog | `Planned` | `WorkspacePage.jsx` *(Team Blog sub-tab)* | `GET`/`POST` `/api/teams/{id}/blog`, `PATCH`/`DELETE` `/api/teams/{id}/blog/{pid}` | `workspace` blog handlers → `workspace_repo` blog functions |

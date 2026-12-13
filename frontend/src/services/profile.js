@@ -94,8 +94,20 @@ export function fetchNotifications() {
   return apiRequest('/api/notifications')
 }
 
-export function markNotificationsRead() {
+export function markNotificationsRead(notificationIds = null) {
   return apiRequest('/api/notifications/read', {
     method: 'POST',
+    body: notificationIds ? { notification_ids: notificationIds } : undefined,
+  })
+}
+
+export function fetchNotificationSettings() {
+  return apiRequest('/api/users/me/notifications/settings')
+}
+
+export function updateMyNotificationSettings(settings) {
+  return apiRequest('/api/users/me/notifications/settings', {
+    method: 'PATCH',
+    body: settings,
   })
 }

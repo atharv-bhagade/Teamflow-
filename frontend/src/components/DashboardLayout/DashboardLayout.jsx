@@ -232,7 +232,11 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
             <div className="tf-notif-wrap" ref={notifRef}>
               <button
                 type="button"
-                className="tf-notif-btn"
+                className={`tf-notif-btn ${
+                  notifications.some((n) => !n.is_read && n.type === 'deadline_urgent_10m')
+                    ? 'tf-notif-btn--urgent tf-anim-danger-urgent'
+                    : ''
+                }`}
                 onClick={handleToggleNotifications}
                 aria-label="Notifications"
                 aria-expanded={notifOpen}
@@ -253,14 +257,14 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
                   <path d="M13.73 21a2 2 0 0 1-3.46 0" />
                 </svg>
                 {unreadCount > 0 && (
-                  <span className="tf-notif-badge">
+                  <span className="tf-notif-badge tf-anim-pop">
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
               </button>
 
               {notifOpen && (
-                <div className="tf-notif-popover" role="region" aria-label="Recent notifications">
+                <div className="tf-notif-popover tf-anim-pop" role="region" aria-label="Recent notifications">
                   <div className="tf-notif-head">
                     <strong>Notifications</strong>
                     <span>{notifications.length} recent</span>
@@ -269,15 +273,33 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
                     <p className="tf-notif-empty">No notifications yet.</p>
                   ) : (
                     <ul className="tf-notif-list">
-                      {notifications.map((n) => (
-                        <li
-                          key={n.id}
-                          className={`tf-notif-item ${!n.is_read ? 'tf-notif-item--unread' : ''}`}
-                        >
-                          <p>{n.message}</p>
-                          <time>{formatShortTime(n.created_at)}</time>
-                        </li>
-                      ))}
+                      {notifications.map((n) => {
+                        const isUrgent10m = n.type === 'deadline_urgent_10m'
+                        const isOverdue = n.type === 'task_overdue'
+                        return (
+                          <li
+                            key={n.id}
+                            className={`tf-notif-item ${!n.is_read ? 'tf-notif-item--unread' : ''} ${
+                              isUrgent10m
+                                ? 'tf-notif-item--urgent tf-anim-danger-urgent'
+                                : isOverdue
+                                  ? 'tf-notif-item--overdue'
+                                  : ''
+                            }`}
+                          >
+                            {isUrgent10m && (
+                              <span className="tf-danger-pill" aria-label="Urgent 10 minute deadline warning">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                  <path d="M12 2L1 21h22L12 2zm1 15h-2v-2h2v2zm0-4h-2V9h2v4z" />
+                                </svg>
+                                10 MIN DANGER ALERT
+                              </span>
+                            )}
+                            <p>{n.message}</p>
+                            <time>{formatShortTime(n.created_at)}</time>
+                          </li>
+                        )
+                      })}
                     </ul>
                   )}
                 </div>

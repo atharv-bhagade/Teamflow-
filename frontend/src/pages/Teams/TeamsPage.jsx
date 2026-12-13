@@ -61,6 +61,7 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
   const [inviteTarget, setInviteTarget] = useState('')
   const [editName, setEditName] = useState('')
   const [editDesc, setEditDesc] = useState('')
+  const [savingTeamToggle, setSavingTeamToggle] = useState(false)
   const [transferTargetId, setTransferTargetId] = useState('')
   const [backupLeaderId, setBackupLeaderId] = useState('')
   const [inactivityDays, setInactivityDays] = useState(15)
@@ -284,6 +285,20 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
       await Promise.all([loadTeamsAndInvites(), loadManagedTeam(managedTeamId)])
     } catch (error) {
       showNotice('error', error.message)
+    }
+  }
+
+  const handleToggleTeamSetting = async (field, nextValue, label) => {
+    if (!managedTeamId || savingTeamToggle) return
+    setSavingTeamToggle(true)
+    try {
+      await updateTeam(managedTeamId, { [field]: nextValue })
+      showNotice('success', `${label} ${nextValue ? 'enabled' : 'disabled'}.`)
+      await Promise.all([loadTeamsAndInvites(), loadManagedTeam(managedTeamId)])
+    } catch (error) {
+      showNotice('error', error.message)
+    } finally {
+      setSavingTeamToggle(false)
     }
   }
 
@@ -745,6 +760,82 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                         )
                       })}
                     </ul>
+                  </div>
+
+                  {/* Team Workspace Feature Toggles (Owner sees all 3; Manager sees Blog toggle) */}
+                  <div className="host-subsection team-toggles-box">
+                    <h3 className="teams-subhead">Workspace Permissions &amp; Visibility</h3>
+                    <div className="team-toggles-list">
+                      {managedDetail.my_role === 'owner' && (
+                        <>
+                          <label className="team-toggle-row">
+                            <div>
+                              <strong>Public Contribution Visibility</strong>
+                              <span>
+                                Allow all team members to view everyone&apos;s contribution records (otherwise Owner-only).
+                              </span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              className="tf-toggle-checkbox"
+                              disabled={savingTeamToggle}
+                              checked={Boolean(managedDetail.contributions_public)}
+                              onChange={(e) =>
+                                handleToggleTeamSetting(
+                                  'contributions_public',
+                                  e.target.checked,
+                                  'Public contribution visibility'
+                                )
+                              }
+                            />
+                          </label>
+
+                          <label className="team-toggle-row">
+                            <div>
+                              <strong>Allow Member Self-Created Tasks</strong>
+                              <span>
+                                Let regular members create and manage their own self-tasks before completion.
+                              </span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              className="tf-toggle-checkbox"
+                              disabled={savingTeamToggle}
+                              checked={Boolean(managedDetail.allow_member_self_tasks)}
+                              onChange={(e) =>
+                                handleToggleTeamSetting(
+                                  'allow_member_self_tasks',
+                                  e.target.checked,
+                                  'Member self-created tasks'
+                                )
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+
+                      <label className="team-toggle-row">
+                        <div>
+                          <strong>Allow Members to Publish Blog Posts</strong>
+                          <span>
+                            When disabled, only Owners and Managers can publish posts in Team Blog.
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          className="tf-toggle-checkbox"
+                          disabled={savingTeamToggle}
+                          checked={Boolean(managedDetail.allow_member_blogs)}
+                          onChange={(e) =>
+                            handleToggleTeamSetting(
+                              'allow_member_blogs',
+                              e.target.checked,
+                              'Member blog posting'
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
                   </div>
 
                   {/* Owner-only controls: Succession, Edit settings, Transfer Ownership, Delete */}

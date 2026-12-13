@@ -183,3 +183,17 @@ class NotificationResponse(BaseModel):
 class NotificationListResponse(BaseModel):
     unread_count: int
     items: list[NotificationResponse]
+
+
+class NotificationSettingsDTO(BaseModel):
+    task_assigned: bool = True
+    deadline_approaching: bool = True
+    task_overdue: bool = True
+    task_transfer: bool = True
+    task_completed: bool = True
+    new_blog_post: bool = True
+    team_activity: bool = True
+
+
+class NotificationsReadRequest(BaseModel):
+    notification_ids: list[int] | None = None

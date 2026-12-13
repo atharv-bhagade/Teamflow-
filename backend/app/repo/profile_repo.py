@@ -19,6 +19,7 @@ from app.dtos.profile import (
     UserSearchResult,
 )
 from app.models import (
+    DEFAULT_NOTIFICATION_SETTINGS,
     DEFAULT_VISIBILITY_SETTINGS,
     Friend,
     FriendRequest,
@@ -56,6 +57,41 @@ def get_effective_visibility(user: User) -> dict[str, str]:
             if key in merged and isinstance(val, str):
                 merged[key] = val
     return merged
+
+
+def get_effective_notification_settings(user: User) -> dict[str, bool]:
+    merged = dict(DEFAULT_NOTIFICATION_SETTINGS)
+    if isinstance(user.notification_settings, dict):
+        for key, val in user.notification_settings.items():
+            if key in merged and isinstance(val, bool):
+                merged[key] = val
+    return merged
+
+
+def create_notification_if_enabled(
+    db: Session,
+    user_id: int,
+    category: str,
+    notif_type: str,
+    message: str,
+    related_id: int | None = None,
+    *,
+    user: User | None = None,
+) -> Notification | None:
+    """Create a Notification ONLY if the recipient's preference for `category` is enabled."""
+    target = user or db.get(User, user_id)
+    if target is None:
+        return None
+    if not get_effective_notification_settings(target).get(category, True):
+        return None
+    notif = Notification(
+        user_id=target.id,
+        type=notif_type,
+        message=message[:500],
+        related_id=related_id,
+    )
+    db.add(notif)
+    return notif
 
 
 def can_view_section(mode: str, *, is_self: bool, is_friend: bool, shares_team: bool) -> bool:
@@ -458,13 +494,14 @@ def create_friend_request(db: Session, sender: User, receiver_id: int) -> Friend
     )
     db.add(req)
     db.flush()
-    db.add(
-        Notification(
-            user_id=receiver.id,
-            type="friend_request",
-            message=f"{sender.full_name} sent you a friend request.",
-            related_id=req.id,
-        )
+    create_notification_if_enabled(
+        db,
+        receiver.id,
+        "team_activity",
+        "friend_request",
+        f"{sender.full_name} sent you a friend request.",
+        req.id,
+        user=receiver,
     )
     db.commit()
     db.refresh(req)
@@ -546,12 +583,15 @@ def list_notifications(db: Session, user: User, limit: int = 30) -> Notification
     )
 
 
-def mark_notifications_read(db: Session, user: User) -> None:
-    unread_rows = db.scalars(
-        select(Notification).where(
-            Notification.user_id == user.id, Notification.is_read.is_(False)
-        )
-    ).all()
+def mark_notifications_read(
+    db: Session, user: User, notification_ids: list[int] | None = None
+) -> None:
+    stmt = select(Notification).where(
+        Notification.user_id == user.id, Notification.is_read.is_(False)
+    )
+    if notification_ids:
+        stmt = stmt.where(Notification.id.in_(notification_ids))
+    unread_rows = db.scalars(stmt).all()
     for n in unread_rows:
         n.is_read = True
     db.commit()

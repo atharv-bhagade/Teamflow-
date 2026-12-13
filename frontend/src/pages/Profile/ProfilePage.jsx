@@ -17,6 +17,7 @@ import {
   searchUsers,
   sendFriendRequest,
   updateMyAppearance,
+  updateMyNotificationSettings,
   updateMyProfile,
   updateMyVisibility,
   uploadBackgroundImage,
@@ -58,6 +59,48 @@ const DEFAULT_VISIBILITY = Object.fromEntries(
   VISIBILITY_FIELDS.map((f) => [f.key, 'everyone'])
 )
 
+const NOTIFICATION_FIELDS = [
+  {
+    key: 'task_assigned',
+    label: 'New Task Assignments',
+    hint: 'Alerts when a task is assigned to you or when you claim a free task.',
+  },
+  {
+    key: 'deadline_approaching',
+    label: 'Approaching Deadlines',
+    hint: 'Scheduled reminders at 2d, 24h, 5h, 1h, and urgent 10-minute danger alert.',
+  },
+  {
+    key: 'task_overdue',
+    label: 'Overdue Tasks',
+    hint: 'Alerts when an uncompleted task passes its deadline.',
+  },
+  {
+    key: 'task_transfer',
+    label: 'Task Transfer Requests & Decisions',
+    hint: 'Pending transfer approvals for leadership and outcome updates for members.',
+  },
+  {
+    key: 'task_completed',
+    label: 'Task Completion Updates',
+    hint: 'Notifications when team tasks are marked completed.',
+  },
+  {
+    key: 'new_blog_post',
+    label: 'New Team Blog Posts',
+    hint: 'Alerts whenever a teammate publishes a post in a team blog.',
+  },
+  {
+    key: 'team_activity',
+    label: 'Important Team Activity & Succession',
+    hint: 'Invitations, submission reviews, ownership transfers, and leadership succession/recovery alerts.',
+  },
+]
+
+const DEFAULT_NOTIF_PREFS = Object.fromEntries(
+  NOTIFICATION_FIELDS.map((f) => [f.key, true])
+)
+
 export function ProfilePage({ onViewProfile }) {
   const { user, setUser } = useAuth()
   const [feedback, setFeedback] = useState({ type: '', message: '' })
@@ -74,10 +117,16 @@ export function ProfilePage({ onViewProfile }) {
   const [savingProfile, setSavingProfile] = useState(false)
   const [savingVisibility, setSavingVisibility] = useState(false)
   const [savingAppearance, setSavingAppearance] = useState(false)
+  const [savingNotifPrefs, setSavingNotifPrefs] = useState(false)
   const [uploadingBg, setUploadingBg] = useState(false)
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false)
   const [visibilityModalOpen, setVisibilityModalOpen] = useState(false)
   const [appearanceModalOpen, setAppearanceModalOpen] = useState(false)
+  const [notifModalOpen, setNotifModalOpen] = useState(false)
+  const [notifPrefs, setNotifPrefs] = useState(() => ({
+    ...DEFAULT_NOTIF_PREFS,
+    ...(user?.notification_settings || {}),
+  }))
   const [appearance, setAppearance] = useState(() => ({
     ...DEFAULT_APPEARANCE,
     ...(user?.appearance_settings || {}),
@@ -157,13 +206,16 @@ export function ProfilePage({ onViewProfile }) {
   }
 
   useEffect(() => {
-    if (!settingsMenuOpen && !visibilityModalOpen && !appearanceModalOpen) return undefined
+    if (!settingsMenuOpen && !visibilityModalOpen && !appearanceModalOpen && !notifModalOpen) {
+      return undefined
+    }
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         setSettingsMenuOpen(false)
         setVisibilityModalOpen(false)
         setAppearanceModalOpen(false)
+        setNotifModalOpen(false)
       }
     }
     const handleClickOutside = (event) => {
@@ -182,7 +234,7 @@ export function ProfilePage({ onViewProfile }) {
       document.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [settingsMenuOpen, visibilityModalOpen, appearanceModalOpen])
+  }, [settingsMenuOpen, visibilityModalOpen, appearanceModalOpen, notifModalOpen])
 
   const handleSaveAppearance = async (event) => {
     event.preventDefault()
@@ -268,6 +320,22 @@ export function ProfilePage({ onViewProfile }) {
       setFeedback({ type: 'error', message: error.message })
     } finally {
       setSavingVisibility(false)
+    }
+  }
+
+  const handleSaveNotificationPrefs = async (event) => {
+    event.preventDefault()
+    setSavingNotifPrefs(true)
+    setFeedback({ type: '', message: '' })
+    try {
+      const updated = await updateMyNotificationSettings(notifPrefs)
+      setUser(updated)
+      setNotifModalOpen(false)
+      setFeedback({ type: 'success', message: 'Notification preferences saved.' })
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setSavingNotifPrefs(false)
     }
   }
 
@@ -589,6 +657,21 @@ export function ProfilePage({ onViewProfile }) {
                     }}
                   >
                     Change Background
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="settings-dropdown-item"
+                    onClick={() => {
+                      setSettingsMenuOpen(false)
+                      setNotifPrefs({
+                        ...DEFAULT_NOTIF_PREFS,
+                        ...(user?.notification_settings || {}),
+                      })
+                      setNotifModalOpen(true)
+                    }}
+                  >
+                    Notification Preferences
                   </button>
                 </div>
               )}
@@ -1226,6 +1309,81 @@ export function ProfilePage({ onViewProfile }) {
                     {savingAppearance ? 'Saving...' : 'Save Style'}
                   </button>
                 </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {notifModalOpen && (
+        <div
+          className="visibility-modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNotifModalOpen(false)
+          }}
+        >
+          <div
+            className="visibility-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="notif-prefs-modal-title"
+          >
+            <div className="visibility-modal-head">
+              <div>
+                <h2 id="notif-prefs-modal-title" className="tf-card-title">
+                  Notification Preferences
+                </h2>
+                <p className="tf-card-desc">
+                  Choose which alerts you want delivered. Disabled categories are enforced on the server.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="visibility-modal-close"
+                aria-label="Close notification preferences"
+                onClick={() => setNotifModalOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <form className="visibility-modal-form" onSubmit={handleSaveNotificationPrefs}>
+              <div className="visibility-list">
+                {NOTIFICATION_FIELDS.map(({ key, label, hint }) => (
+                  <label key={key} className="notif-pref-row" htmlFor={`notif-${key}`}>
+                    <div className="notif-pref-text">
+                      <strong>{label}</strong>
+                      <span>{hint}</span>
+                    </div>
+                    <input
+                      id={`notif-${key}`}
+                      type="checkbox"
+                      className="tf-toggle-checkbox"
+                      checked={Boolean(notifPrefs[key])}
+                      onChange={(e) =>
+                        setNotifPrefs((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div className="visibility-modal-actions">
+                <button
+                  type="button"
+                  className="tf-btn tf-btn--secondary"
+                  onClick={() => setNotifModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="tf-btn tf-btn--primary"
+                  disabled={savingNotifPrefs}
+                >
+                  {savingNotifPrefs ? 'Saving...' : 'Save Preferences'}
+                </button>
               </div>
             </form>
           </div>

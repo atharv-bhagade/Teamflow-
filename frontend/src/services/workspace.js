@@ -68,3 +68,95 @@ export function deleteTeamMessage(teamId, messageId) {
 export function fetchTeamActivity(teamId) {
   return apiRequest(`/api/teams/${teamId}/activity`)
 }
+
+// Tasks
+export function fetchTeamTasks(teamId, { taskType = '', status = '', mineOnly = false } = {}) {
+  const params = new URLSearchParams()
+  if (taskType) params.set('task_type', taskType)
+  if (status) params.set('status', status)
+  if (mineOnly) params.set('mine_only', 'true')
+  const qs = params.toString() ? `?${params.toString()}` : ''
+  return apiRequest(`/api/teams/${teamId}/tasks${qs}`)
+}
+
+export function createTeamTask(teamId, payload) {
+  return apiRequest(`/api/teams/${teamId}/tasks`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function updateTeamTask(teamId, taskId, payload) {
+  return apiRequest(`/api/teams/${teamId}/tasks/${taskId}`, {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export function claimFreeTask(teamId, taskId) {
+  return apiRequest(`/api/teams/${teamId}/tasks/${taskId}/claim`, {
+    method: 'POST',
+  })
+}
+
+export function deleteTeamTask(teamId, taskId) {
+  return apiRequest(`/api/teams/${teamId}/tasks/${taskId}`, {
+    method: 'DELETE',
+  })
+}
+
+// Task Transfers
+export function requestTaskTransfer(teamId, taskId, payload) {
+  return apiRequest(`/api/teams/${teamId}/tasks/${taskId}/transfer-requests`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function fetchTaskTransfers(teamId, { status = '' } = {}) {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : ''
+  return apiRequest(`/api/teams/${teamId}/task-transfers${qs}`)
+}
+
+export function approveTaskTransfer(teamId, requestId) {
+  return apiRequest(`/api/teams/${teamId}/task-transfers/${requestId}/approve`, {
+    method: 'POST',
+  })
+}
+
+export function rejectTaskTransfer(teamId, requestId) {
+  return apiRequest(`/api/teams/${teamId}/task-transfers/${requestId}/reject`, {
+    method: 'POST',
+  })
+}
+
+// Contributions
+export function fetchTeamContributions(teamId, { userId = null } = {}) {
+  const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : ''
+  return apiRequest(`/api/teams/${teamId}/contributions${qs}`)
+}
+
+// Team Blog
+export function fetchTeamBlog(teamId) {
+  return apiRequest(`/api/teams/${teamId}/blog`)
+}
+
+export function createTeamBlogPost(teamId, payload) {
+  return apiRequest(`/api/teams/${teamId}/blog`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function updateTeamBlogPost(teamId, postId, payload) {
+  return apiRequest(`/api/teams/${teamId}/blog/${postId}`, {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export function deleteTeamBlogPost(teamId, postId) {
+  return apiRequest(`/api/teams/${teamId}/blog/${postId}`, {
+    method: 'DELETE',
+  })
+}

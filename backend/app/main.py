@@ -9,6 +9,7 @@ from sqlalchemy import text
 from app.controller import auth, profile, teams, workspace
 from app.models import SessionLocal, UPLOADS_DIR, engine, get_settings
 from app.repo.team_repo import evaluate_due_successions
+from app.repo.workspace_repo import evaluate_due_task_deadlines
 
 settings = get_settings()
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -20,6 +21,7 @@ async def _succession_watcher() -> None:
         try:
             with SessionLocal() as db:
                 evaluate_due_successions(db)
+                evaluate_due_task_deadlines(db)
         except Exception:
             # Never crash the API server if DB is temporarily unavailable
             pass

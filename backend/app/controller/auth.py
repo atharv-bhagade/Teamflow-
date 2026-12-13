@@ -3,7 +3,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.dtos.auth import AuthResponse, LoginRequest, RegisterRequest, UserPublic
-from app.models import DEFAULT_VISIBILITY_SETTINGS, User, get_db
+from app.models import (
+    DEFAULT_NOTIFICATION_SETTINGS,
+    DEFAULT_VISIBILITY_SETTINGS,
+    User,
+    get_db,
+)
 from app.repo.auth_repo import (
     create_access_token,
     find_user_by_identifier,
@@ -36,6 +41,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthRes
         bio="",
         job_title="",
         visibility_settings=dict(DEFAULT_VISIBILITY_SETTINGS),
+        notification_settings=dict(DEFAULT_NOTIFICATION_SETTINGS),
     )
     db.add(user)
     db.commit()

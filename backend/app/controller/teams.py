@@ -128,7 +128,16 @@ def update_team(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TeamSummaryResponse:
-    return team_repo.update_team_record(db, team_id, current_user, payload.name, payload.description)
+    return team_repo.update_team_record(
+        db,
+        team_id,
+        current_user,
+        payload.name,
+        payload.description,
+        contributions_public=payload.contributions_public,
+        allow_member_self_tasks=payload.allow_member_self_tasks,
+        allow_member_blogs=payload.allow_member_blogs,
+    )
 
 
 @router.patch("/api/teams/{team_id}/members/{member_user_id}", response_model=TeamMemberResponse)

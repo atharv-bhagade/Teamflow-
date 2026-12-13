@@ -3,7 +3,11 @@ import re
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.models import DEFAULT_APPEARANCE_SETTINGS, DEFAULT_VISIBILITY_SETTINGS
+from app.models import (
+    DEFAULT_APPEARANCE_SETTINGS,
+    DEFAULT_NOTIFICATION_SETTINGS,
+    DEFAULT_VISIBILITY_SETTINGS,
+)
 
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
 
@@ -24,6 +28,9 @@ class UserPublic(BaseModel):
     appearance_settings: dict = Field(
         default_factory=lambda: dict(DEFAULT_APPEARANCE_SETTINGS)
     )
+    notification_settings: dict[str, bool] = Field(
+        default_factory=lambda: dict(DEFAULT_NOTIFICATION_SETTINGS)
+    )
     created_at: datetime
 
     @field_validator("visibility_settings", mode="before")
@@ -43,6 +50,16 @@ class UserPublic(BaseModel):
         if isinstance(value, dict):
             for key in merged:
                 if key in value:
+                    merged[key] = value[key]
+        return merged
+
+    @field_validator("notification_settings", mode="before")
+    @classmethod
+    def merge_notification_defaults(cls, value):
+        merged = dict(DEFAULT_NOTIFICATION_SETTINGS)
+        if isinstance(value, dict):
+            for key in merged:
+                if key in value and isinstance(value[key], bool):
                     merged[key] = value[key]
         return merged
 

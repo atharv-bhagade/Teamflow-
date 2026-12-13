@@ -15,10 +15,10 @@ export function createTeam({ name, description }) {
   })
 }
 
-export function updateTeam(teamId, { name, description }) {
+export function updateTeam(teamId, payload) {
   return apiRequest(`/api/teams/${teamId}`, {
     method: 'PATCH',
-    body: { name, description },
+    body: payload,
   })
 }
 
