@@ -29,7 +29,9 @@ Thumbs.db
 .coverage
 htmlcov/
 
-# Local test-only demo credentials (never commit)
+# Local test-only demo credentials & SSL CA certs (never commit)
 demo_credentials.local.txt
 *.local.txt
+*.pem
+*.crt
 

@@ -1,6 +1,34 @@
 export const TOKEN_STORAGE_KEY = 'teamflow_access_token'
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const LOCALHOST_URL_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i
+
+function normalizeApiBase(rawValue) {
+  const trimmed = (rawValue || '').trim().replace(/\/+$/, '')
+  if (!trimmed) return ''
+  return trimmed.endsWith('/api') ? trimmed.slice(0, -4) : trimmed
+}
+
+export const API_BASE_URL = normalizeApiBase(
+  import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
+)
+
+function getValidatedApiBase() {
+  if (import.meta.env.PROD) {
+    if (!API_BASE_URL) {
+      throw new ApiError(
+        'Backend API URL is not configured. Set VITE_API_BASE_URL in Vercel and redeploy.',
+        0
+      )
+    }
+    if (LOCALHOST_URL_PATTERN.test(API_BASE_URL)) {
+      throw new ApiError(
+        'Invalid production configuration: VITE_API_BASE_URL cannot point to localhost.',
+        0
+      )
+    }
+  }
+  return API_BASE_URL
+}
 
 export function getStoredToken() {
   try {
@@ -27,7 +55,7 @@ export function resolveAssetUrl(path) {
   if (/^https?:\/\//i.test(path) || path.startsWith('data:')) {
     return path
   }
-  return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
 }
 
 function extractErrorMessage(payload, fallback) {
@@ -76,9 +104,12 @@ export async function apiRequest(path, options = {}) {
     }
   }
 
+  const apiBase = getValidatedApiBase()
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+
   let response
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    response = await fetch(`${apiBase}${normalizedPath}`, {
       method,
       headers: requestHeaders,
       body:
@@ -90,7 +121,9 @@ export async function apiRequest(path, options = {}) {
     })
   } catch {
     throw new ApiError(
-      'Unable to reach the TeamFlow server. Make sure the FastAPI backend is running on port 8000.',
+      import.meta.env.PROD
+        ? 'Unable to reach the TeamFlow backend server. Please try again shortly.'
+        : 'Unable to reach the TeamFlow server. Make sure the FastAPI backend is running on port 8000.',
       0
     )
   }
@@ -106,7 +139,9 @@ export async function apiRequest(path, options = {}) {
     }
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       throw new ApiError(
-        'Cannot connect to the TeamFlow backend API on port 8000. Make sure FastAPI (uvicorn) is running.',
+        import.meta.env.PROD
+          ? 'The TeamFlow backend service is temporarily unavailable. Please try again in a moment.'
+          : 'Cannot connect to the TeamFlow backend API on port 8000. Make sure FastAPI (uvicorn) is running.',
         response.status,
         data
       )
