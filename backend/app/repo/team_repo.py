@@ -205,9 +205,15 @@ def evaluate_team_succession(db: Session, team_id: int) -> bool:
 
 def evaluate_due_successions(db: Session) -> int:
     """Evaluate all teams whose inactivity deadline may have passed."""
-    teams = db.scalars(select(Team)).all()
+    rows = db.execute(
+        select(Team.id, Team.leader_last_active_at, Team.inactivity_days)
+    ).all()
     now = datetime.now(timezone.utc)
-    due_ids = [t.id for t in teams if _is_leader_overdue(t, now)]
+    due_ids = [
+        team_id
+        for team_id, last_active_at, inactivity_days in rows
+        if now >= (_as_utc(last_active_at) or now) + timedelta(days=inactivity_days)
+    ]
     transferred = 0
     for tid in due_ids:
         if evaluate_team_succession(db, tid):
@@ -333,25 +339,32 @@ def create_team_record(db: Session, owner: User, name: str, description: str) ->
 
 
 def list_user_teams(db: Session, user: User) -> list[TeamSummaryResponse]:
-    my_team_ids = db.scalars(
-        select(TeamMember.team_id).where(TeamMember.user_id == user.id)
-    ).all()
-    for tid in my_team_ids:
-        evaluate_team_succession(db, tid)
+    def _load_memberships() -> list[TeamMember]:
+        return db.scalars(
+            select(TeamMember)
+            .options(
+                selectinload(TeamMember.team).selectinload(Team.owner),
+                selectinload(TeamMember.team).selectinload(Team.backup_leader),
+                selectinload(TeamMember.team).selectinload(Team.members),
+            )
+            .where(TeamMember.user_id == user.id)
+            .order_by(TeamMember.joined_at.desc())
+            .execution_options(populate_existing=True)
+        ).all()
 
-    memberships = db.scalars(
-        select(TeamMember)
-        .options(
-            selectinload(TeamMember.team).selectinload(Team.owner),
-            selectinload(TeamMember.team).selectinload(Team.backup_leader),
-            selectinload(TeamMember.team).selectinload(Team.members),
-        )
-        .where(TeamMember.user_id == user.id)
-        .order_by(TeamMember.joined_at.desc())
-        .execution_options(populate_existing=True)
-    ).all()
+    memberships = _load_memberships()
     if not memberships:
         return []
+
+    now = datetime.now(timezone.utc)
+    overdue_ids = [m.team_id for m in memberships if _is_leader_overdue(m.team, now)]
+    if overdue_ids:
+        changed = False
+        for tid in overdue_ids:
+            if evaluate_team_succession(db, tid):
+                changed = True
+        if changed:
+            memberships = _load_memberships()
 
     return [
         serialize_team_summary(
@@ -391,19 +404,35 @@ def join_by_invite_code(db: Session, user: User, invite_code: str) -> TeamSummar
 
 
 def fetch_team_detail(db: Session, team_id: int, user: User) -> TeamDetailResponse:
-    evaluate_team_succession(db, team_id)
-    _, my_membership = get_team_and_membership(team_id, user, db)
-    team = db.scalar(
-        select(Team)
-        .options(
-            selectinload(Team.owner),
-            selectinload(Team.backup_leader),
-            selectinload(Team.members).selectinload(TeamMember.user),
+    def _load_team() -> Team | None:
+        return db.scalar(
+            select(Team)
+            .options(
+                selectinload(Team.owner),
+                selectinload(Team.backup_leader),
+                selectinload(Team.members).selectinload(TeamMember.user),
+            )
+            .where(Team.id == team_id)
+            .execution_options(populate_existing=True)
         )
-        .where(Team.id == team_id)
-        .execution_options(populate_existing=True)
-    )
-    assert team is not None
+
+    team = _load_team()
+    if team is None:
+        raise HTTPException(status_code=404, detail="Team not found.")
+
+    my_membership = next((m for m in team.members if m.user_id == user.id), None)
+    if my_membership is None:
+        raise HTTPException(
+            status_code=403,
+            detail="You must be a member of this team to access it.",
+        )
+
+    if _is_leader_overdue(team):
+        if evaluate_team_succession(db, team_id):
+            team = _load_team()
+            assert team is not None
+            my_membership = next((m for m in team.members if m.user_id == user.id), None)
+            assert my_membership is not None
 
     order = {TeamRole.OWNER: 0, TeamRole.MANAGER: 1, TeamRole.MEMBER: 2}
     ordered = sorted(team.members, key=lambda m: (order.get(m.role, 3), m.joined_at))

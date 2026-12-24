@@ -1,11 +1,17 @@
 import { apiRequest } from './api'
+import { dedupInFlight, invalidateCache } from './cache'
+
+// All workspace reads (submissions, chat, activity, tasks, transfers, contributions, blog)
+// use in-flight deduplication ONLY — never TTL-cached — so live collaboration data is always fresh.
 
 export function fetchTeamSubmissions(teamId, { mineOnly = false } = {}) {
   const qs = mineOnly ? '?mine_only=true' : ''
-  return apiRequest(`/api/teams/${teamId}/submissions${qs}`)
+  return dedupInFlight(`workspace:submissions:${teamId}:${mineOnly}`, () =>
+    apiRequest(`/api/teams/${teamId}/submissions${qs}`)
+  )
 }
 
-export function submitTeamWork(teamId, { title, description, attachment, attachments }) {
+export async function submitTeamWork(teamId, { title, description, attachment, attachments }) {
   const formData = new FormData()
   formData.append('title', title)
   formData.append('description', description)
@@ -17,10 +23,12 @@ export function submitTeamWork(teamId, { title, description, attachment, attachm
   for (const f of fileList) {
     if (f) formData.append('attachments', f)
   }
-  return apiRequest(`/api/teams/${teamId}/submissions`, {
+  const res = await apiRequest(`/api/teams/${teamId}/submissions`, {
     method: 'POST',
     body: formData,
   })
+  invalidateCache('analytics:')
+  return res
 }
 
 export function addSubmissionAttachments(teamId, submissionId, files) {
@@ -41,31 +49,39 @@ export function deleteSubmissionAttachment(teamId, submissionId, attachmentId) {
   )
 }
 
-export function deleteTeamSubmission(teamId, submissionId) {
-  return apiRequest(`/api/teams/${teamId}/submissions/${submissionId}`, {
+export async function deleteTeamSubmission(teamId, submissionId) {
+  const res = await apiRequest(`/api/teams/${teamId}/submissions/${submissionId}`, {
     method: 'DELETE',
   })
+  invalidateCache('analytics:')
+  return res
 }
 
-export function updateSubmissionStatus(teamId, submissionId, { status, reviewerNote }) {
-  return apiRequest(`/api/teams/${teamId}/submissions/${submissionId}`, {
+export async function updateSubmissionStatus(teamId, submissionId, { status, reviewerNote }) {
+  const res = await apiRequest(`/api/teams/${teamId}/submissions/${submissionId}`, {
     method: 'PATCH',
     body: {
       status,
       reviewer_note: reviewerNote ?? null,
     },
   })
+  invalidateCache('analytics:')
+  return res
 }
 
 export function fetchTeamMessages(teamId) {
-  return apiRequest(`/api/teams/${teamId}/messages`)
+  return dedupInFlight(`workspace:messages:${teamId}`, () =>
+    apiRequest(`/api/teams/${teamId}/messages`)
+  )
 }
 
-export function sendTeamMessage(teamId, content) {
-  return apiRequest(`/api/teams/${teamId}/messages`, {
+export async function sendTeamMessage(teamId, content) {
+  const res = await apiRequest(`/api/teams/${teamId}/messages`, {
     method: 'POST',
     body: { content },
   })
+  invalidateCache('analytics:')
+  return res
 }
 
 export function togglePinMessage(teamId, messageId, isPinned) {
@@ -95,17 +111,21 @@ export function deleteTeamMessage(teamId, messageId) {
 }
 
 export function fetchTeamActivity(teamId) {
-  return apiRequest(`/api/teams/${teamId}/activity`)
+  return dedupInFlight(`workspace:activity:${teamId}`, () =>
+    apiRequest(`/api/teams/${teamId}/activity`)
+  )
 }
 
-// Tasks
+// Tasks (always fresh; in-flight deduplication only)
 export function fetchTeamTasks(teamId, { taskType = '', status = '', mineOnly = false } = {}) {
   const params = new URLSearchParams()
   if (taskType) params.set('task_type', taskType)
   if (status) params.set('status', status)
   if (mineOnly) params.set('mine_only', 'true')
   const qs = params.toString() ? `?${params.toString()}` : ''
-  return apiRequest(`/api/teams/${teamId}/tasks${qs}`)
+  return dedupInFlight(`workspace:tasks:${teamId}:${qs}`, () =>
+    apiRequest(`/api/teams/${teamId}/tasks${qs}`)
+  )
 }
 
 export function createTeamTask(teamId, payload) {
@@ -134,7 +154,7 @@ export function deleteTeamTask(teamId, taskId) {
   })
 }
 
-// Task Transfers
+// Task Transfers (always fresh; in-flight deduplication only)
 export function requestTaskTransfer(teamId, taskId, payload) {
   return apiRequest(`/api/teams/${teamId}/tasks/${taskId}/transfer-requests`, {
     method: 'POST',
@@ -144,7 +164,9 @@ export function requestTaskTransfer(teamId, taskId, payload) {
 
 export function fetchTaskTransfers(teamId, { status = '' } = {}) {
   const qs = status ? `?status=${encodeURIComponent(status)}` : ''
-  return apiRequest(`/api/teams/${teamId}/task-transfers${qs}`)
+  return dedupInFlight(`workspace:transfers:${teamId}:${qs}`, () =>
+    apiRequest(`/api/teams/${teamId}/task-transfers${qs}`)
+  )
 }
 
 export function approveTaskTransfer(teamId, requestId) {
@@ -162,12 +184,16 @@ export function rejectTaskTransfer(teamId, requestId) {
 // Contributions
 export function fetchTeamContributions(teamId, { userId = null } = {}) {
   const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : ''
-  return apiRequest(`/api/teams/${teamId}/contributions${qs}`)
+  return dedupInFlight(`workspace:contributions:${teamId}:${qs}`, () =>
+    apiRequest(`/api/teams/${teamId}/contributions${qs}`)
+  )
 }
 
 // Team Blog
 export function fetchTeamBlog(teamId) {
-  return apiRequest(`/api/teams/${teamId}/blog`)
+  return dedupInFlight(`workspace:blog:${teamId}`, () =>
+    apiRequest(`/api/teams/${teamId}/blog`)
+  )
 }
 
 export function createTeamBlogPost(teamId, payload) {

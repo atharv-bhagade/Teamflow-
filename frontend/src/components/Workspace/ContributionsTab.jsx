@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Avatar } from '../Avatar'
+import { ButtonSpinner, ErrorState } from '../Feedback/Feedback'
+import { ContributionsTabSkeleton } from '../Skeleton/Skeleton'
 import { updateTeam } from '../../services/teams'
 import { fetchTeamContributions } from '../../services/workspace'
 
@@ -30,12 +32,23 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
   const [data, setData] = useState(null)
   const [selectedUserId, setSelectedUserId] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [toggling, setToggling] = useState(false)
 
   const loadContributions = useCallback(
-    async (userIdFilter = null) => {
-      const res = await fetchTeamContributions(teamId, { userId: userIdFilter })
-      setData(res)
+    async (userIdFilter = null, { showSkeleton = false } = {}) => {
+      if (showSkeleton) setLoading(true)
+      setLoadError('')
+      try {
+        const res = await fetchTeamContributions(teamId, { userId: userIdFilter })
+        setData(res)
+      } catch (error) {
+        const msg = error.message || 'Could not load contributions.'
+        setLoadError(msg)
+        throw error
+      } finally {
+        if (showSkeleton) setLoading(false)
+      }
     },
     [teamId]
   )
@@ -44,10 +57,17 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
     let active = true
     fetchTeamContributions(teamId, { userId: selectedUserId })
       .then((res) => {
-        if (active) setData(res)
+        if (active) {
+          setData(res)
+          setLoadError('')
+        }
       })
       .catch((error) => {
-        if (active) onFeedback('error', error.message || 'Could not load contributions.')
+        if (active) {
+          const msg = error.message || 'Could not load contributions.'
+          setLoadError(msg)
+          onFeedback('error', msg)
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -56,6 +76,16 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
       active = false
     }
   }, [teamId, selectedUserId, onFeedback])
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadContributions(selectedUserId).catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [selectedUserId, loadContributions])
 
   const handleTogglePublic = async () => {
     if (!isOwner || toggling || !data) return
@@ -77,12 +107,24 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
     }
   }
 
-  if (loading || !data) {
+  if (loading) {
+    return <ContributionsTabSkeleton />
+  }
+
+  if (loadError && !data) {
     return (
       <div className="tf-card">
-        <div className="tf-empty">Loading contribution records...</div>
+        <ErrorState
+          title="Could not load contribution records"
+          message={loadError}
+          onRetry={() => loadContributions(selectedUserId, { showSkeleton: true }).catch(() => {})}
+        />
       </div>
     )
+  }
+
+  if (!data) {
+    return <ContributionsTabSkeleton />
   }
 
   return (
@@ -114,7 +156,8 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
                 disabled={toggling}
                 onClick={handleTogglePublic}
               >
-                {data.contributions_public ? 'Make Private' : 'Make Public'}
+                {toggling && <ButtonSpinner />}
+                <span>{data.contributions_public ? 'Make Private' : 'Make Public'}</span>
               </button>
             )}
           </div>

@@ -174,6 +174,145 @@ def test_five_tier_deadline_notifications_dedup_and_reschedule(client, db_sessio
     )
 
 
+def test_deadline_evaluation_edge_cases_and_preferences(client, db_session):
+    """Ensure far-future, completed, unassigned, jump-to-tightest, and preference rules stay exact."""
+    owner, owner_h = register_and_get_headers(
+        client, full_name="Edge Owner", username="eowner", email="eowner@tf.dev"
+    )
+    mem, mem_h = register_and_get_headers(
+        client, full_name="Edge Member", username="emem", email="emem@tf.dev"
+    )
+    team = client.post(
+        "/api/teams", json={"name": "Edge Squad", "description": "Deadline edge cases"}, headers=owner_h
+    ).json()
+    tid = team["id"]
+    client.post("/api/teams/join", json={"invite_code": team["invite_code"]}, headers=mem_h)
+
+    base = datetime.now(timezone.utc)
+    far_deadline = base + timedelta(days=10)
+    near_deadline = base + timedelta(hours=72)
+
+    # 1. Far-future task (>48h away) should NOT dispatch any notifications
+    far_task = client.post(
+        f"/api/teams/{tid}/tasks",
+        json={
+            "task_type": "assigned",
+            "title": "Far Future Task",
+            "description": "Due in 10 days",
+            "assignee_id": mem["id"],
+            "deadline": far_deadline.isoformat(),
+        },
+        headers=owner_h,
+    ).json()
+
+    # 2. Unassigned free task due in 5 minutes should NOT dispatch
+    client.post(
+        f"/api/teams/{tid}/tasks",
+        json={
+            "task_type": "free",
+            "title": "Unclaimed Urgent Free Task",
+            "description": "Nobody claimed yet",
+            "deadline": (base + timedelta(minutes=5)).isoformat(),
+        },
+        headers=owner_h,
+    )
+
+    # 3. Completed task due in 5 minutes should NOT dispatch
+    done_task = client.post(
+        f"/api/teams/{tid}/tasks",
+        json={
+            "task_type": "assigned",
+            "title": "Already Completed Task",
+            "description": "Done early",
+            "assignee_id": mem["id"],
+            "deadline": (base + timedelta(hours=3)).isoformat(),
+        },
+        headers=owner_h,
+    ).json()
+    client.patch(
+        f"/api/teams/{tid}/tasks/{done_task['id']}", json={"status": "completed"}, headers=owner_h
+    )
+
+    # 4. Task jumping straight from 72h to 5m left dispatches ONLY tightest (10m urgent) once
+    jump_task = client.post(
+        f"/api/teams/{tid}/tasks",
+        json={
+            "task_type": "assigned",
+            "title": "Jump Threshold Task",
+            "description": "Skip intermediate tiers",
+            "assignee_id": mem["id"],
+            "deadline": near_deadline.isoformat(),
+        },
+        headers=owner_h,
+    ).json()
+
+    # Before 48h window: 0 dispatched
+    assert evaluate_due_task_deadlines(db_session, team_id=tid, now=base + timedelta(hours=1)) == 0
+
+    # Jump straight to 5 minutes before near_deadline: dispatches 1 urgent 10m alert and marks all tiers
+    assert (
+        evaluate_due_task_deadlines(
+            db_session, team_id=tid, now=near_deadline - timedelta(minutes=5)
+        )
+        == 1
+    )
+    notifs = client.get("/api/notifications", headers=mem_h).json()["items"]
+    urgent = [
+        n
+        for n in notifs
+        if n["related_id"] == jump_task["id"]
+        and n["type"] in {"deadline_approaching", "deadline_urgent_10m", "task_overdue"}
+    ]
+    assert len(urgent) == 1
+    assert urgent[0]["type"] == "deadline_urgent_10m"
+
+    # Re-evaluating 2 minutes later produces 0 duplicates
+    assert (
+        evaluate_due_task_deadlines(
+            db_session, team_id=tid, now=near_deadline - timedelta(minutes=3)
+        )
+        == 0
+    )
+
+    # Member disables task_overdue -> overdue notification is suppressed, but threshold is recorded
+    client.patch(
+        "/api/users/me/notifications/settings",
+        json={
+            "task_assigned": True,
+            "deadline_approaching": True,
+            "task_overdue": False,
+            "task_transfer": True,
+            "task_completed": True,
+            "new_blog_post": True,
+            "team_activity": True,
+        },
+        headers=mem_h,
+    )
+    assert (
+        evaluate_due_task_deadlines(
+            db_session, team_id=tid, now=near_deadline + timedelta(minutes=10)
+        )
+        == 0
+    )
+    notifs_after = client.get("/api/notifications", headers=mem_h).json()["items"]
+    assert not any(
+        n["related_id"] == jump_task["id"] and n["type"] == "task_overdue" for n in notifs_after
+    )
+
+    # Far-future task finally enters 48h window 8.5 days later -> dispatches cleanly
+    assert (
+        evaluate_due_task_deadlines(
+            db_session, team_id=tid, now=far_deadline - timedelta(hours=36)
+        )
+        == 1
+    )
+    notifs_far = client.get("/api/notifications", headers=mem_h).json()["items"]
+    assert any(
+        n["related_id"] == far_task["id"] and n["type"] == "deadline_approaching"
+        for n in notifs_far
+    )
+
+
 def test_succession_notifications_strictly_respect_user_preferences(client, db_session):
     owner, owner_h = register_and_get_headers(
         client, full_name="Pref Owner", username="powner", email="powner@tf.dev"

@@ -82,12 +82,68 @@ export class ApiError extends Error {
   }
 }
 
+// Slow-server ("Waking up the server") detection for Render cold starts
+const SLOW_REQUEST_MS = 3500
+let activeTrackedRequests = 0
+let serverWaking = false
+let slowTimerId = null
+let warmupSent = false
+
+function emitSlowServer(nextState) {
+  if (serverWaking === nextState) return
+  serverWaking = nextState
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('teamflow:slow-server', { detail: { waking: nextState } })
+    )
+  }
+}
+
+export function isServerWaking() {
+  return serverWaking
+}
+
+function beginSlowTracking() {
+  activeTrackedRequests += 1
+  if (activeTrackedRequests === 1 && !slowTimerId) {
+    slowTimerId = setTimeout(() => {
+      slowTimerId = null
+      if (activeTrackedRequests > 0) {
+        emitSlowServer(true)
+      }
+    }, SLOW_REQUEST_MS)
+  }
+}
+
+function endSlowTracking() {
+  activeTrackedRequests = Math.max(0, activeTrackedRequests - 1)
+  if (activeTrackedRequests === 0) {
+    if (slowTimerId) {
+      clearTimeout(slowTimerId)
+      slowTimerId = null
+    }
+    emitSlowServer(false)
+  }
+}
+
+export function warmUpBackend() {
+  if (warmupSent) return
+  warmupSent = true
+  try {
+    const apiBase = getValidatedApiBase()
+    fetch(`${apiBase}/api/health`, { method: 'GET', cache: 'no-store' }).catch(() => {})
+  } catch {
+    // Ignore when API base is unconfigured
+  }
+}
+
 export async function apiRequest(path, options = {}) {
   const {
     method = 'GET',
     body,
     headers = {},
     auth = true,
+    trackSlow = true,
   } = options
 
   const requestHeaders = { ...headers }
@@ -107,6 +163,7 @@ export async function apiRequest(path, options = {}) {
   const apiBase = getValidatedApiBase()
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
 
+  if (trackSlow) beginSlowTracking()
   let response
   try {
     response = await fetch(`${apiBase}${normalizedPath}`, {
@@ -126,6 +183,8 @@ export async function apiRequest(path, options = {}) {
         : 'Unable to reach the TeamFlow server. Make sure the FastAPI backend is running on port 8000.',
       0
     )
+  } finally {
+    if (trackSlow) endSlowTracking()
   }
 
   const contentType = response.headers.get('content-type') || ''

@@ -1,13 +1,9 @@
-import { useRef, useState } from 'react'
-import {
-  EyeIcon,
-  EyeOffIcon,
-  FacebookIcon,
-  GoogleIcon,
-  InstagramIcon,
-} from '../components/Icons'
+import { useEffect, useRef, useState } from 'react'
+import { ButtonSpinner } from '../components/Feedback/Feedback'
+import { EyeIcon, EyeOffIcon } from '../components/Icons'
 import { TeamFlowLogo } from '../components/TeamFlowLogo'
 import { useAuth } from '../context/AuthContext'
+import { warmUpBackend } from '../services/api'
 import { validateField, validateSignUpForm } from '../utils/validation'
 import './SignUpPage.css'
 
@@ -19,12 +15,6 @@ const INITIAL_VALUES = {
   confirmPassword: '',
 }
 
-const SOCIAL_PROVIDERS = [
-  { id: 'google', label: 'Google', Icon: GoogleIcon },
-  { id: 'facebook', label: 'Facebook', Icon: FacebookIcon },
-  { id: 'instagram', label: 'Instagram', Icon: InstagramIcon },
-]
-
 export function SignUpPage({ onNavigate }) {
   const { register } = useAuth()
   const [values, setValues] = useState(INITIAL_VALUES)
@@ -34,9 +24,12 @@ export function SignUpPage({ onNavigate }) {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [apiError, setApiError] = useState('')
-  const [placeholderNotice, setPlaceholderNotice] = useState('')
 
   const fieldRefs = useRef({})
+
+  useEffect(() => {
+    warmUpBackend()
+  }, [])
 
   const handleChange = (event) => {
     const { name, value } = event.target
@@ -70,7 +63,6 @@ export function SignUpPage({ onNavigate }) {
 
   const handleSubmit = async (event) => {
     event.preventDefault()
-    setPlaceholderNotice('')
     setApiError('')
 
     const nextTouched = {
@@ -112,12 +104,6 @@ export function SignUpPage({ onNavigate }) {
     } finally {
       setSubmitting(false)
     }
-  }
-
-  const handleSocialClick = (providerLabel) => {
-    setPlaceholderNotice(
-      `${providerLabel} sign-up is a visual placeholder and is not yet connected.`
-    )
   }
 
   const handleSignInClick = (event) => {
@@ -322,34 +308,10 @@ export function SignUpPage({ onNavigate }) {
             className="signup-submit-btn"
             disabled={submitting}
           >
-            {submitting ? 'Creating Account...' : 'Create Account'}
+            {submitting && <ButtonSpinner />}
+            <span>{submitting ? 'Creating Account...' : 'Create Account'}</span>
           </button>
         </form>
-
-        <div className="signup-divider" role="separator" aria-label="Continue with">
-          <span>Continue with</span>
-        </div>
-
-        <div className="social-grid" aria-label="Social sign-up options">
-          {SOCIAL_PROVIDERS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className="social-btn"
-              onClick={() => handleSocialClick(label)}
-              aria-label={`Continue with ${label}`}
-              title={`Continue with ${label}`}
-            >
-              <Icon />
-            </button>
-          ))}
-        </div>
-
-        {placeholderNotice && (
-          <p className="placeholder-notice" role="status" aria-live="polite">
-            {placeholderNotice}
-          </p>
-        )}
 
         <footer className="signup-footer">
           <span>Already have an account?</span>{' '}

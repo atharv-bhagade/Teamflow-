@@ -1,38 +1,52 @@
 import { apiRequest } from './api'
+import { cachedGet, dedupInFlight, invalidateCache } from './cache'
 
-export function fetchMyTeams() {
-  return apiRequest('/api/teams')
+export function fetchMyTeams({ force = false } = {}) {
+  return cachedGet('teams:list', () => apiRequest('/api/teams'), {
+    ttlMs: 30000,
+    force,
+  })
 }
 
 export function fetchTeamDetail(teamId) {
-  return apiRequest(`/api/teams/${teamId}`)
+  return dedupInFlight(`teams:detail:${teamId}`, () =>
+    apiRequest(`/api/teams/${teamId}`)
+  )
 }
 
-export function createTeam({ name, description }) {
-  return apiRequest('/api/teams', {
+export async function createTeam({ name, description }) {
+  const res = await apiRequest('/api/teams', {
     method: 'POST',
     body: { name, description },
   })
+  invalidateCache('teams:', 'analytics:')
+  return res
 }
 
-export function updateTeam(teamId, payload) {
-  return apiRequest(`/api/teams/${teamId}`, {
+export async function updateTeam(teamId, payload) {
+  const res = await apiRequest(`/api/teams/${teamId}`, {
     method: 'PATCH',
     body: payload,
   })
+  invalidateCache('teams:')
+  return res
 }
 
-export function deleteTeam(teamId) {
-  return apiRequest(`/api/teams/${teamId}`, {
+export async function deleteTeam(teamId) {
+  const res = await apiRequest(`/api/teams/${teamId}`, {
     method: 'DELETE',
   })
+  invalidateCache('teams:', 'analytics:')
+  return res
 }
 
-export function joinTeamByCode(inviteCode) {
-  return apiRequest('/api/teams/join', {
+export async function joinTeamByCode(inviteCode) {
+  const res = await apiRequest('/api/teams/join', {
     method: 'POST',
     body: { invite_code: inviteCode },
   })
+  invalidateCache('teams:', 'analytics:')
+  return res
 }
 
 export function sendTeamInvitation(teamId, identifier) {
@@ -43,7 +57,9 @@ export function sendTeamInvitation(teamId, identifier) {
 }
 
 export function fetchTeamInvitations(teamId) {
-  return apiRequest(`/api/teams/${teamId}/invitations`)
+  return dedupInFlight(`teams:invites:${teamId}`, () =>
+    apiRequest(`/api/teams/${teamId}/invitations`)
+  )
 }
 
 export function cancelTeamInvitation(invitationId) {
@@ -53,13 +69,17 @@ export function cancelTeamInvitation(invitationId) {
 }
 
 export function fetchPendingInvitations() {
-  return apiRequest('/api/invitations/pending')
+  return dedupInFlight('invitations:pending', () =>
+    apiRequest('/api/invitations/pending')
+  )
 }
 
-export function acceptInvitation(invitationId) {
-  return apiRequest(`/api/invitations/${invitationId}/accept`, {
+export async function acceptInvitation(invitationId) {
+  const res = await apiRequest(`/api/invitations/${invitationId}/accept`, {
     method: 'POST',
   })
+  invalidateCache('teams:', 'analytics:')
+  return res
 }
 
 export function rejectInvitation(invitationId) {
@@ -68,28 +88,37 @@ export function rejectInvitation(invitationId) {
   })
 }
 
-export function updateMemberRole(teamId, userId, role) {
-  return apiRequest(`/api/teams/${teamId}/members/${userId}`, {
+export async function updateMemberRole(teamId, userId, role) {
+  const res = await apiRequest(`/api/teams/${teamId}/members/${userId}`, {
     method: 'PATCH',
     body: { role },
   })
+  invalidateCache('teams:')
+  return res
 }
 
-export function removeTeamMember(teamId, userId) {
-  return apiRequest(`/api/teams/${teamId}/members/${userId}`, {
+export async function removeTeamMember(teamId, userId) {
+  const res = await apiRequest(`/api/teams/${teamId}/members/${userId}`, {
     method: 'DELETE',
   })
+  invalidateCache('teams:')
+  return res
 }
 
-export function transferTeamOwnership(teamId, newOwnerId) {
-  return apiRequest(`/api/teams/${teamId}/transfer-ownership`, {
+export async function transferTeamOwnership(teamId, newOwnerId) {
+  const res = await apiRequest(`/api/teams/${teamId}/transfer-ownership`, {
     method: 'POST',
     body: { new_owner_id: Number(newOwnerId) },
   })
+  invalidateCache('teams:', 'analytics:')
+  return res
 }
 
+// Always fetches fresh data (in-flight dedup only, no TTL cache)
 export function fetchBackupRecommendations() {
-  return apiRequest('/api/teams/backup-recommendations')
+  return dedupInFlight('teams:backup-recommendations', () =>
+    apiRequest('/api/teams/backup-recommendations')
+  )
 }
 
 export function dismissBackupRecommendation(teamId) {
@@ -98,20 +127,26 @@ export function dismissBackupRecommendation(teamId) {
   })
 }
 
-export function updateTeamSuccession(teamId, payload) {
-  return apiRequest(`/api/teams/${teamId}/succession`, {
+export async function updateTeamSuccession(teamId, payload) {
+  const res = await apiRequest(`/api/teams/${teamId}/succession`, {
     method: 'PATCH',
     body: payload,
   })
+  invalidateCache('teams:')
+  return res
 }
 
 export function fetchLeadershipHistory(teamId) {
-  return apiRequest(`/api/teams/${teamId}/leadership-history`)
+  return dedupInFlight(`teams:history:${teamId}`, () =>
+    apiRequest(`/api/teams/${teamId}/leadership-history`)
+  )
 }
 
-export function recoverTeamLeadership(teamId, newOwnerId = null) {
-  return apiRequest(`/api/teams/${teamId}/recover-leadership`, {
+export async function recoverTeamLeadership(teamId, newOwnerId = null) {
+  const res = await apiRequest(`/api/teams/${teamId}/recover-leadership`, {
     method: 'POST',
     body: { new_owner_id: newOwnerId ? Number(newOwnerId) : null },
   })
+  invalidateCache('teams:', 'analytics:')
+  return res
 }

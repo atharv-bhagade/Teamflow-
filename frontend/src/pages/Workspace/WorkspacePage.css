@@ -1098,6 +1098,46 @@
     align-items: stretch;
   }
 
+  .workspace-team-select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .workspace-subtabs {
+    width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .workspace-subtab-btn {
+    padding: 8px 13px;
+    font-size: 13px;
+  }
+
+  .chat-messages {
+    min-height: 280px;
+    max-height: 440px;
+    padding: 10px;
+  }
+
+  .chat-bubble {
+    max-width: 88%;
+  }
+
+  .chat-composer {
+    gap: 8px;
+  }
+
+  .submission-item-head,
+  .task-card-top,
+  .blog-post-head {
+    flex-wrap: wrap;
+  }
+
+  .submission-attachment-link {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .contrib-summaries-grid,
   .task-modal-grid {
     grid-template-columns: 1fr;

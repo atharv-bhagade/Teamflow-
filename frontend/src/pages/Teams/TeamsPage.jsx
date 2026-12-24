@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
+import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
+import { HostPanelSkeleton, TeamsPageSkeleton } from '../../components/Skeleton/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import {
   acceptInvitation,
@@ -42,6 +44,9 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
   const [teams, setTeams] = useState([])
   const [pendingInvites, setPendingInvites] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [manageError, setManageError] = useState('')
+  const [busyAction, setBusyAction] = useState('')
   const [feedback, setFeedback] = useState({ type: '', message: '' })
 
   // Create team form
@@ -78,10 +83,12 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
     setFeedback({ type, message })
   }
 
-  const loadTeamsAndInvites = useCallback(async () => {
+  const loadTeamsAndInvites = useCallback(async ({ force = false, showSkeleton = false } = {}) => {
+    if (showSkeleton) setLoading(true)
+    setLoadError('')
     try {
       const [myTeams, myInvites] = await Promise.all([
-        fetchMyTeams(),
+        fetchMyTeams({ force }),
         fetchPendingInvitations(),
       ])
       setTeams(myTeams)
@@ -94,7 +101,9 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
         return hosted[0]?.id ?? null
       })
     } catch (error) {
-      showNotice('error', error.message || 'Failed to load teams.')
+      const msg = error.message || 'Failed to load teams.'
+      setLoadError(msg)
+      showNotice('error', msg)
     } finally {
       setLoading(false)
     }
@@ -111,6 +120,7 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
         if (!active) return
         setTeams(myTeams)
         setPendingInvites(myInvites)
+        setLoadError('')
         setManagedTeamId((prev) => {
           const hosted = myTeams.filter(
             (t) => t.my_role === 'owner' || t.my_role === 'manager'
@@ -119,7 +129,10 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
           return hosted[0]?.id ?? null
         })
       } catch (error) {
-        if (active) showNotice('error', error.message || 'Failed to load teams.')
+        if (active) {
+          const msg = error.message || 'Failed to load teams.'
+          setLoadError(msg)
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -133,9 +146,11 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
     if (!teamId) {
       setManagedDetail(null)
       setSentInvites([])
+      setManageError('')
       return
     }
     setLoadingManage(true)
+    setManageError('')
     try {
       const [detail, invites, history] = await Promise.all([
         fetchTeamDetail(teamId),
@@ -151,7 +166,9 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
       setInactivityDays(detail.inactivity_days || 15)
       setTransferTargetId('')
     } catch (error) {
-      showNotice('error', error.message || 'Failed to load team management details.')
+      const msg = error.message || 'Failed to load team management details.'
+      setManageError(msg)
+      showNotice('error', msg)
     } finally {
       setLoadingManage(false)
     }
@@ -167,6 +184,7 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
     ])
       .then(([detail, invites, history]) => {
         if (!active) return
+        setManageError('')
         setManagedDetail(detail)
         setSentInvites(invites)
         setTransferHistory(history)
@@ -178,12 +196,41 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
       })
       .catch((error) => {
         if (active) {
-          showNotice('error', error.message || 'Failed to load team management details.')
+          const msg = error.message || 'Failed to load team management details.'
+          setManageError(msg)
         }
       })
     return () => {
       active = false
     }
+  }, [managedTeamId])
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchMyTeams({ force: true })
+          .then((myTeams) => setTeams(myTeams))
+          .catch(() => {})
+        fetchPendingInvitations()
+          .then((myInvites) => setPendingInvites(myInvites))
+          .catch(() => {})
+        if (managedTeamId) {
+          Promise.all([
+            fetchTeamDetail(managedTeamId),
+            fetchTeamInvitations(managedTeamId),
+            fetchLeadershipHistory(managedTeamId),
+          ])
+            .then(([detail, invites, history]) => {
+              setManagedDetail(detail)
+              setSentInvites(invites)
+              setTransferHistory(history)
+            })
+            .catch(() => {})
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [managedTeamId])
 
   const handleCreateTeam = async (event) => {
@@ -233,6 +280,8 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
   }
 
   const handleRespondInvite = async (invitationId, action) => {
+    const actionKey = `invite-${action}-${invitationId}`
+    setBusyAction(actionKey)
     try {
       if (action === 'accept') {
         await acceptInvitation(invitationId)
@@ -241,15 +290,18 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
         await rejectInvitation(invitationId)
         showNotice('success', 'Invitation declined.')
       }
-      await loadTeamsAndInvites()
+      await loadTeamsAndInvites({ force: true })
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
   const handleSendInvite = async (event) => {
     event.preventDefault()
     if (!managedTeamId || !inviteTarget.trim()) return
+    setBusyAction('send-invite')
     try {
       const sent = await sendTeamInvitation(managedTeamId, inviteTarget.trim())
       setInviteTarget('')
@@ -260,31 +312,39 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
       await loadManagedTeam(managedTeamId)
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
   const handleCancelInvite = async (invitationId) => {
+    setBusyAction(`cancel-inv-${invitationId}`)
     try {
       await cancelTeamInvitation(invitationId)
       showNotice('success', 'Pending invitation cancelled.')
       await loadManagedTeam(managedTeamId)
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
   const handleUpdateSettings = async (event) => {
     event.preventDefault()
     if (!managedTeamId) return
+    setBusyAction('save-details')
     try {
       await updateTeam(managedTeamId, {
         name: editName.trim(),
         description: editDesc.trim(),
       })
       showNotice('success', 'Team details updated.')
-      await Promise.all([loadTeamsAndInvites(), loadManagedTeam(managedTeamId)])
+      await Promise.all([loadTeamsAndInvites({ force: true }), loadManagedTeam(managedTeamId)])
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
@@ -314,12 +374,15 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
 
   const handleRemoveMember = async (memberUserId, memberName) => {
     if (!window.confirm(`Remove ${memberName} from this team?`)) return
+    setBusyAction(`remove-${memberUserId}`)
     try {
       await removeTeamMember(managedTeamId, memberUserId)
       showNotice('success', `${memberName} was removed from the team.`)
-      await Promise.all([loadTeamsAndInvites(), loadManagedTeam(managedTeamId)])
+      await Promise.all([loadTeamsAndInvites({ force: true }), loadManagedTeam(managedTeamId)])
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
@@ -334,15 +397,18 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
     )
     if (!confirmed) return
 
+    setBusyAction('transfer-owner')
     try {
       await transferTeamOwnership(managedDetail.id, targetMember.user_id)
       showNotice(
         'success',
         `Ownership transferred to ${targetMember.user.full_name}.`
       )
-      await loadTeamsAndInvites()
+      await loadTeamsAndInvites({ force: true })
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
@@ -352,12 +418,15 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
       `Permanently delete "${managedDetail.name}" along with its messages and work submissions?`
     )
     if (!confirmed) return
+    setBusyAction('delete-team')
     try {
       await deleteTeam(managedDetail.id)
       showNotice('success', `Deleted "${managedDetail.name}".`)
-      await loadTeamsAndInvites()
+      await loadTeamsAndInvites({ force: true })
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
@@ -384,12 +453,15 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
       `Execute authorized leadership recovery for "${team.name}" and become the new team leader? All tasks, messages, files, and history will be preserved.`
     )
     if (!confirmed) return
+    setBusyAction(`recover-${team.id}`)
     try {
       await recoverTeamLeadership(team.id, user?.id)
       showNotice('success', `Leadership of "${team.name}" recovered successfully.`)
-      await loadTeamsAndInvites()
+      await loadTeamsAndInvites({ force: true })
     } catch (error) {
       showNotice('error', error.message)
+    } finally {
+      setBusyAction('')
     }
   }
 
@@ -409,10 +481,27 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
   }, [managedDetail, user])
 
   if (loading) {
+    return <TeamsPageSkeleton />
+  }
+
+  if (loadError && teams.length === 0 && pendingInvites.length === 0) {
     return (
-      <div className="tf-loading-screen" style={{ minHeight: '50vh', background: 'transparent' }}>
-        <div className="tf-spinner" />
-        <span>Loading your teams...</span>
+      <div className="teams-page">
+        <div className="tf-page-head">
+          <div>
+            <h1 className="tf-page-title">Teams</h1>
+            <p className="tf-page-subtitle">
+              Create new project teams, respond to invitations, and manage teams you host.
+            </p>
+          </div>
+        </div>
+        <div className="tf-card">
+          <ErrorState
+            title="Could not load your teams"
+            message={loadError}
+            onRetry={() => loadTeamsAndInvites({ force: true, showSkeleton: true })}
+          />
+        </div>
       </div>
     )
   }
@@ -497,7 +586,8 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
               className="tf-btn tf-btn--primary"
               disabled={creating}
             >
-              {creating ? 'Creating Team...' : 'Create Team'}
+              {creating && <ButtonSpinner />}
+              <span>{creating ? 'Creating Team...' : 'Create Team'}</span>
             </button>
           </form>
         </section>
@@ -530,7 +620,8 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
               className="tf-btn tf-btn--primary"
               disabled={joining}
             >
-              {joining ? 'Joining...' : 'Join'}
+              {joining && <ButtonSpinner />}
+              <span>{joining ? 'Joining...' : 'Join'}</span>
             </button>
           </form>
 
@@ -557,16 +648,20 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                       <button
                         type="button"
                         className="tf-btn tf-btn--primary tf-btn--sm"
+                        disabled={Boolean(busyAction)}
                         onClick={() => handleRespondInvite(inv.id, 'accept')}
                       >
-                        Accept
+                        {busyAction === `invite-accept-${inv.id}` && <ButtonSpinner />}
+                        <span>Accept</span>
                       </button>
                       <button
                         type="button"
                         className="tf-btn tf-btn--secondary tf-btn--sm"
+                        disabled={Boolean(busyAction)}
                         onClick={() => handleRespondInvite(inv.id, 'reject')}
                       >
-                        Reject
+                        {busyAction === `invite-reject-${inv.id}` && <ButtonSpinner />}
+                        <span>Reject</span>
                       </button>
                     </div>
                   </li>
@@ -622,8 +717,15 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
             </div>
 
             <div className="host-panel">
-              {loadingManage || !managedDetail ? (
-                <div className="tf-empty">Loading team controls...</div>
+              {manageError && (!managedDetail || managedDetail.id !== managedTeamId) ? (
+                <ErrorState
+                  title="Could not load team controls"
+                  message={manageError}
+                  onRetry={() => loadManagedTeam(managedTeamId)}
+                  retrying={loadingManage}
+                />
+              ) : loadingManage || !managedDetail || managedDetail.id !== managedTeamId ? (
+                <HostPanelSkeleton />
               ) : (
                 <>
                   <div className="host-code-bar">
@@ -660,8 +762,13 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                         value={inviteTarget}
                         onChange={(e) => setInviteTarget(e.target.value)}
                       />
-                      <button type="submit" className="tf-btn tf-btn--primary">
-                        Send Invite
+                      <button
+                        type="submit"
+                        className="tf-btn tf-btn--primary"
+                        disabled={busyAction === 'send-invite'}
+                      >
+                        {busyAction === 'send-invite' && <ButtonSpinner />}
+                        <span>{busyAction === 'send-invite' ? 'Sending...' : 'Send Invite'}</span>
                       </button>
                     </form>
 
@@ -745,6 +852,7 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                                 <button
                                   type="button"
                                   className="tf-btn tf-btn--danger tf-btn--sm"
+                                  disabled={busyAction === `remove-${member.user_id}`}
                                   onClick={() =>
                                     handleRemoveMember(
                                       member.user_id,
@@ -752,7 +860,8 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                                     )
                                   }
                                 >
-                                  Remove
+                                  {busyAction === `remove-${member.user_id}` && <ButtonSpinner />}
+                                  <span>Remove</span>
                                 </button>
                               )}
                             </div>
@@ -911,7 +1020,8 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                           style={{ width: 'fit-content' }}
                           disabled={savingSuccession}
                         >
-                          {savingSuccession ? 'Saving...' : 'Save Succession Settings'}
+                          {savingSuccession && <ButtonSpinner />}
+                          <span>{savingSuccession ? 'Saving...' : 'Save Succession Settings'}</span>
                         </button>
                       </form>
 
@@ -933,8 +1043,13 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                               onChange={(e) => setEditDesc(e.target.value)}
                               placeholder="Team description"
                             />
-                            <button type="submit" className="tf-btn tf-btn--secondary">
-                              Save Team Details
+                            <button
+                              type="submit"
+                              className="tf-btn tf-btn--secondary"
+                              disabled={busyAction === 'save-details'}
+                            >
+                              {busyAction === 'save-details' && <ButtonSpinner />}
+                              <span>{busyAction === 'save-details' ? 'Saving...' : 'Save Team Details'}</span>
                             </button>
                           </div>
                         </form>
@@ -965,19 +1080,22 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                             <button
                               type="button"
                               className="tf-btn tf-btn--secondary"
-                              disabled={!transferTargetId}
+                              disabled={!transferTargetId || busyAction === 'transfer-owner'}
                               onClick={handleTransferOwnership}
                             >
-                              Transfer
+                              {busyAction === 'transfer-owner' && <ButtonSpinner />}
+                              <span>Transfer</span>
                             </button>
                           </div>
 
                           <button
                             type="button"
                             className="tf-btn tf-btn--danger"
+                            disabled={busyAction === 'delete-team'}
                             onClick={handleDeleteTeam}
                           >
-                            Delete Team
+                            {busyAction === 'delete-team' && <ButtonSpinner />}
+                            <span>{busyAction === 'delete-team' ? 'Deleting...' : 'Delete Team'}</span>
                           </button>
                         </div>
                       </div>
@@ -1067,9 +1185,11 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
                       <button
                         type="button"
                         className="tf-btn tf-btn--primary tf-btn--sm"
+                        disabled={busyAction === `recover-${team.id}`}
                         onClick={() => handleRecoverLeadership(team)}
                       >
-                        Recover Leadership
+                        {busyAction === `recover-${team.id}` && <ButtonSpinner />}
+                        <span>Recover Leadership</span>
                       </button>
                     )}
                   </div>

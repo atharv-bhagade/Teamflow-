@@ -18,7 +18,15 @@ export function Avatar({ src, name, size = 36, className = '' }) {
   if (url) {
     return (
       <span className={`tf-avatar ${className}`} style={style}>
-        <img src={url} alt={name || 'User avatar'} className="tf-avatar-img" />
+        <img
+          src={url}
+          alt={name || 'User avatar'}
+          width={size}
+          height={size}
+          loading="lazy"
+          decoding="async"
+          className="tf-avatar-img"
+        />
       </span>
     )
   }

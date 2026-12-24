@@ -8,6 +8,7 @@ import {
   updateTeamSuccession,
 } from '../../services/teams'
 import { Avatar } from '../Avatar'
+import { ButtonSpinner } from '../Feedback/Feedback'
 import { NavigationBar } from '../NavigationBar/NavigationBar'
 import { TeamFlowLogo } from '../TeamFlowLogo'
 import './DashboardLayout.css'
@@ -70,12 +71,25 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
     }
 
     loadAlerts()
-    const timer = setInterval(loadAlerts, 60000)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadAlerts()
+      }
+    }, 60000)
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadAlerts()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [activeTab])
+  }, [])
 
   useEffect(() => {
     if (!notifOpen) return undefined
@@ -405,7 +419,8 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
                 disabled={submittingRec || !activeBackupChoice}
                 onClick={handleAssignBackup}
               >
-                {submittingRec ? 'Saving...' : 'Set Backup Leader'}
+                {submittingRec && <ButtonSpinner />}
+                <span>{submittingRec ? 'Saving...' : 'Set Backup Leader'}</span>
               </button>
             </div>
           </div>

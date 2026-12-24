@@ -113,17 +113,24 @@ def _to_utc_date(dt: datetime):
 def compute_user_analytics(
     db: Session, user_id: int, time_range: str = "weekly"
 ) -> PersonalAnalyticsResponse:
-    memberships = db.scalars(
-        select(TeamMember)
-        .options(selectinload(TeamMember.team))
+    memberships = db.execute(
+        select(TeamMember.team_id, TeamMember.role, Team.name)
+        .join(Team, Team.id == TeamMember.team_id)
         .where(TeamMember.user_id == user_id)
     ).all()
-    user_submissions = db.scalars(
-        select(WorkSubmission)
-        .options(selectinload(WorkSubmission.team))
+    submission_rows = db.execute(
+        select(
+            WorkSubmission.team_id,
+            WorkSubmission.status,
+            WorkSubmission.submitted_at,
+            Team.name,
+        )
+        .outerjoin(Team, Team.id == WorkSubmission.team_id)
         .where(WorkSubmission.user_id == user_id)
     ).all()
-    user_messages = db.scalars(select(Message).where(Message.sender_id == user_id)).all()
+    message_timestamps = db.scalars(
+        select(Message.created_at).where(Message.sender_id == user_id)
+    ).all()
 
     total_friends = (
         db.scalar(
@@ -134,10 +141,10 @@ def compute_user_analytics(
         or 0
     )
 
-    total_subs = len(user_submissions)
-    completed = sum(1 for s in user_submissions if s.status == SubmissionStatus.COMPLETED)
-    reviewed = sum(1 for s in user_submissions if s.status == SubmissionStatus.REVIEWED)
-    pending = sum(1 for s in user_submissions if s.status == SubmissionStatus.PENDING)
+    total_subs = len(submission_rows)
+    completed = sum(1 for _, st, _, _ in submission_rows if st == SubmissionStatus.COMPLETED)
+    reviewed = sum(1 for _, st, _, _ in submission_rows if st == SubmissionStatus.REVIEWED)
+    pending = sum(1 for _, st, _, _ in submission_rows if st == SubmissionStatus.PENDING)
     completion_rate = round((completed / total_subs) * 100, 1) if total_subs > 0 else 0.0
 
     today = datetime.now(timezone.utc).date()
@@ -145,10 +152,10 @@ def compute_user_analytics(
     if time_range == "weekly":
         sub_by_day: dict = defaultdict(int)
         msg_by_day: dict = defaultdict(int)
-        for s in user_submissions:
-            sub_by_day[_to_utc_date(s.submitted_at)] += 1
-        for m in user_messages:
-            msg_by_day[_to_utc_date(m.created_at)] += 1
+        for _, _, submitted_at, _ in submission_rows:
+            sub_by_day[_to_utc_date(submitted_at)] += 1
+        for created_at in message_timestamps:
+            msg_by_day[_to_utc_date(created_at)] += 1
         for offset in range(6, -1, -1):
             day = today - timedelta(days=offset)
             subs, msgs = sub_by_day.get(day, 0), msg_by_day.get(day, 0)
@@ -162,11 +169,13 @@ def compute_user_analytics(
                 )
             )
     else:
+        sub_dates = [_to_utc_date(submitted_at) for _, _, submitted_at, _ in submission_rows]
+        msg_dates = [_to_utc_date(created_at) for created_at in message_timestamps]
         for bucket_idx in range(3, -1, -1):
             end = today - timedelta(days=bucket_idx * 7)
             start = end - timedelta(days=6)
-            subs = sum(1 for s in user_submissions if start <= _to_utc_date(s.submitted_at) <= end)
-            msgs = sum(1 for m in user_messages if start <= _to_utc_date(m.created_at) <= end)
+            subs = sum(1 for d in sub_dates if start <= d <= end)
+            msgs = sum(1 for d in msg_dates if start <= d <= end)
             activity_series.append(
                 ActivityPoint(
                     label=start.strftime("%b %d"),
@@ -178,22 +187,22 @@ def compute_user_analytics(
             )
 
     team_map: dict[int, dict] = {
-        m.team_id: {
-            "team_id": m.team_id,
-            "team_name": m.team.name,
+        team_id: {
+            "team_id": team_id,
+            "team_name": team_name,
             "total": 0,
             "completed": 0,
             "pending": 0,
             "reviewed": 0,
         }
-        for m in memberships
+        for team_id, _, team_name in memberships
     }
-    for s in user_submissions:
+    for team_id, status_val, _, team_name in submission_rows:
         entry = team_map.setdefault(
-            s.team_id,
+            team_id,
             {
-                "team_id": s.team_id,
-                "team_name": s.team.name if s.team else f"Team #{s.team_id}",
+                "team_id": team_id,
+                "team_name": team_name or f"Team #{team_id}",
                 "total": 0,
                 "completed": 0,
                 "pending": 0,
@@ -201,18 +210,18 @@ def compute_user_analytics(
             },
         )
         entry["total"] += 1
-        entry[s.status.value] += 1
+        entry[status_val.value] += 1
 
     return PersonalAnalyticsResponse(
         range=time_range,
         total_teams_joined=len(memberships),
-        owned_teams=sum(1 for m in memberships if m.role == TeamRole.OWNER),
+        owned_teams=sum(1 for _, role, _ in memberships if role == TeamRole.OWNER),
         total_submissions=total_subs,
         completed_submissions=completed,
         reviewed_submissions=reviewed,
         pending_submissions=pending,
         completion_rate=completion_rate,
-        total_messages_sent=len(user_messages),
+        total_messages_sent=len(message_timestamps),
         total_friends=total_friends,
         activity_series=activity_series,
         submissions_by_team=[
