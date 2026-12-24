@@ -1,22 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ButtonSpinner } from '../../components/Feedback/Feedback'
-import {
-  EyeIcon,
-  EyeOffIcon,
-  FacebookIcon,
-  GoogleIcon,
-  InstagramIcon,
-} from '../../components/Icons'
+import { EyeIcon, EyeOffIcon } from '../../components/Icons'
 import { TeamFlowLogo } from '../../components/TeamFlowLogo'
 import { useAuth } from '../../context/AuthContext'
 import { warmUpBackend } from '../../services/api'
 import '../SignUpPage.css'
-
-const SOCIAL_PROVIDERS = [
-  { id: 'google', label: 'Google', Icon: GoogleIcon },
-  { id: 'facebook', label: 'Facebook', Icon: FacebookIcon },
-  { id: 'instagram', label: 'Instagram', Icon: InstagramIcon },
-]
 
 export function LoginPage({ onNavigate }) {
   const { login } = useAuth()
@@ -26,7 +14,6 @@ export function LoginPage({ onNavigate }) {
   const [serverError, setServerError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [placeholderNotice, setPlaceholderNotice] = useState('')
 
   const identifierRef = useRef(null)
   const passwordRef = useRef(null)
@@ -38,7 +25,6 @@ export function LoginPage({ onNavigate }) {
   const handleSubmit = async (event) => {
     event.preventDefault()
     setServerError('')
-    setPlaceholderNotice('')
 
     const nextErrors = {}
     if (!identifier.trim()) {
@@ -173,35 +159,6 @@ export function LoginPage({ onNavigate }) {
             <span>{submitting ? 'Signing In...' : 'Sign In'}</span>
           </button>
         </form>
-
-        <div className="signup-divider" role="separator" aria-label="Continue with">
-          <span>Continue with</span>
-        </div>
-
-        <div className="social-grid" aria-label="Social sign-in options">
-          {SOCIAL_PROVIDERS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className="social-btn"
-              onClick={() =>
-                setPlaceholderNotice(
-                  `${label} sign-in is a visual placeholder and is not yet connected.`
-                )
-              }
-              aria-label={`Continue with ${label}`}
-              title={`Continue with ${label}`}
-            >
-              <Icon />
-            </button>
-          ))}
-        </div>
-
-        {placeholderNotice && (
-          <p className="placeholder-notice" role="status" aria-live="polite">
-            {placeholderNotice}
-          </p>
-        )}
 
         <footer className="signup-footer">
           <span>Don&apos;t have an account?</span>{' '}
