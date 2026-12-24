@@ -1,4 +1,4 @@
-﻿import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
 import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
 import { ChartsSkeleton, ProfilePageSkeleton } from '../../components/Skeleton/Skeleton'
