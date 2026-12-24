@@ -1,11 +1,33 @@
-import { useCallback, useEffect, useState } from 'react'
-import { DashboardLayout } from './components/DashboardLayout/DashboardLayout'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { LoginPage } from './pages/Login/LoginPage'
-import { ProfilePage, PublicProfileView } from './pages/Profile/ProfilePage'
-import { SignUpPage } from './pages/SignUpPage'
-import { TeamsPage } from './pages/Teams/TeamsPage'
-import { WorkspacePage } from './pages/Workspace/WorkspacePage'
+
+const DashboardLayout = lazy(() =>
+  import('./components/DashboardLayout/DashboardLayout').then((m) => ({
+    default: m.DashboardLayout,
+  }))
+)
+const LoginPage = lazy(() =>
+  import('./pages/Login/LoginPage').then((m) => ({ default: m.LoginPage }))
+)
+const SignUpPage = lazy(() =>
+  import('./pages/SignUpPage').then((m) => ({ default: m.SignUpPage }))
+)
+const TeamsPage = lazy(() =>
+  import('./pages/Teams/TeamsPage').then((m) => ({ default: m.TeamsPage }))
+)
+const WorkspacePage = lazy(() =>
+  import('./pages/Workspace/WorkspacePage').then((m) => ({
+    default: m.WorkspacePage,
+  }))
+)
+const ProfilePage = lazy(() =>
+  import('./pages/Profile/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+)
+const PublicProfileView = lazy(() =>
+  import('./pages/Profile/PublicProfileView').then((m) => ({
+    default: m.PublicProfileView,
+  }))
+)
 
 const TAB_TO_PATH = {
   teams: '/teams',
@@ -17,6 +39,15 @@ function getTabFromPath(pathname) {
   if (pathname.startsWith('/workspace')) return 'workspace'
   if (pathname.startsWith('/profile')) return 'profile'
   return 'teams'
+}
+
+function RouteFallback({ label = 'Loading TeamFlow...' }) {
+  return (
+    <div className="tf-loading-screen">
+      <div className="tf-spinner" />
+      <span>{label}</span>
+    </div>
+  )
 }
 
 function AppRouter() {
@@ -56,6 +87,24 @@ function AppRouter() {
     }
   }, [isAuthenticated, loading, pathname])
 
+  useEffect(() => {
+    if (!isAuthenticated) {
+      document.title = pathname === '/login' ? 'Sign In — TeamFlow' : 'Sign Up — TeamFlow'
+      return
+    }
+    if (viewingUserId) {
+      document.title = 'Member Profile — TeamFlow'
+      return
+    }
+    const tab = getTabFromPath(pathname)
+    const titles = {
+      teams: 'Teams — TeamFlow',
+      workspace: 'Workspace — TeamFlow',
+      profile: 'Profile — TeamFlow',
+    }
+    document.title = titles[tab] || 'TeamFlow'
+  }, [isAuthenticated, pathname, viewingUserId])
+
   const handleSelectTab = useCallback(
     (tabId) => {
       setViewingUserId(null)
@@ -87,53 +136,67 @@ function AppRouter() {
   )
 
   if (loading) {
-    return (
-      <div className="tf-loading-screen">
-        <div className="tf-spinner" />
-        <span>Loading TeamFlow...</span>
-      </div>
-    )
+    return <RouteFallback label="Loading TeamFlow..." />
   }
 
   if (!isAuthenticated) {
-    if (pathname === '/login') {
-      return <LoginPage onNavigate={navigate} />
-    }
-    return <SignUpPage onNavigate={navigate} />
+    return (
+      <Suspense fallback={<RouteFallback label="Loading..." />}>
+        {pathname === '/login' ? (
+          <LoginPage onNavigate={navigate} />
+        ) : (
+          <SignUpPage onNavigate={navigate} />
+        )}
+      </Suspense>
+    )
   }
 
   const activeTab = getTabFromPath(pathname)
 
   return (
-    <DashboardLayout activeTab={activeTab} onSelectTab={handleSelectTab}>
-      {viewingUserId ? (
-        <PublicProfileView
-          userId={viewingUserId}
-          onBack={() => setViewingUserId(null)}
-          onOpenWorkspace={handleOpenWorkspace}
-        />
-      ) : (
-        <>
-          {activeTab === 'teams' && (
-            <TeamsPage
+    <Suspense fallback={<RouteFallback label="Loading TeamFlow..." />}>
+      <DashboardLayout activeTab={activeTab} onSelectTab={handleSelectTab}>
+        <Suspense
+          fallback={
+            <div
+              className="tf-loading-screen"
+              style={{ minHeight: '50vh', background: 'transparent' }}
+            >
+              <div className="tf-spinner" />
+              <span>Loading view...</span>
+            </div>
+          }
+        >
+          {viewingUserId ? (
+            <PublicProfileView
+              userId={viewingUserId}
+              onBack={() => setViewingUserId(null)}
               onOpenWorkspace={handleOpenWorkspace}
-              onViewProfile={handleViewProfile}
             />
+          ) : (
+            <>
+              {activeTab === 'teams' && (
+                <TeamsPage
+                  onOpenWorkspace={handleOpenWorkspace}
+                  onViewProfile={handleViewProfile}
+                />
+              )}
+              {activeTab === 'workspace' && (
+                <WorkspacePage
+                  selectedTeamId={selectedTeamId}
+                  onSelectTeamId={setSelectedTeamId}
+                  onGoToTeams={() => handleSelectTab('teams')}
+                  onViewProfile={handleViewProfile}
+                />
+              )}
+              {activeTab === 'profile' && (
+                <ProfilePage onViewProfile={handleViewProfile} />
+              )}
+            </>
           )}
-          {activeTab === 'workspace' && (
-            <WorkspacePage
-              selectedTeamId={selectedTeamId}
-              onSelectTeamId={setSelectedTeamId}
-              onGoToTeams={() => handleSelectTab('teams')}
-              onViewProfile={handleViewProfile}
-            />
-          )}
-          {activeTab === 'profile' && (
-            <ProfilePage onViewProfile={handleViewProfile} />
-          )}
-        </>
-      )}
-    </DashboardLayout>
+        </Suspense>
+      </DashboardLayout>
+    </Suspense>
   )
 }
 

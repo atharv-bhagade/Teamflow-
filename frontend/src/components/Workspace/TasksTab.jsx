@@ -101,6 +101,16 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
     }
   }, [teamId, onFeedback])
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadData().catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [loadData])
+
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (filterMode === 'mine') return t.assignee?.id === currentUser?.id

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { getStoredToken, setStoredToken } from '../services/api'
 import { fetchCurrentUser, loginAccount, registerAccount } from '../services/auth'
+import { clearAllCache } from '../services/cache'
 
 const AuthContext = createContext(null)
 
@@ -10,6 +11,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(() => Boolean(getStoredToken()))
 
   const clearSession = useCallback(() => {
+    clearAllCache()
     setStoredToken('')
     setToken('')
     setUser(null)

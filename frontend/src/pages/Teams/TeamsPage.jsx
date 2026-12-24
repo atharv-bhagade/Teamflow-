@@ -186,6 +186,34 @@ export function TeamsPage({ onOpenWorkspace, onViewProfile }) {
     }
   }, [managedTeamId])
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchMyTeams({ force: true })
+          .then((myTeams) => setTeams(myTeams))
+          .catch(() => {})
+        fetchPendingInvitations()
+          .then((myInvites) => setPendingInvites(myInvites))
+          .catch(() => {})
+        if (managedTeamId) {
+          Promise.all([
+            fetchTeamDetail(managedTeamId),
+            fetchTeamInvitations(managedTeamId),
+            fetchLeadershipHistory(managedTeamId),
+          ])
+            .then(([detail, invites, history]) => {
+              setManagedDetail(detail)
+              setSentInvites(invites)
+              setTransferHistory(history)
+            })
+            .catch(() => {})
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [managedTeamId])
+
   const handleCreateTeam = async (event) => {
     event.preventDefault()
     if (createName.trim().length < 2) {

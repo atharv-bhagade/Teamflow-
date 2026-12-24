@@ -1,8 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  ProductivityTrendChart,
-  SubmissionDonutChart,
-} from '../../components/Analytics/AnalyticsCharts'
+﻿import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
@@ -11,7 +7,6 @@ import {
   fetchFriendRequests,
   fetchFriends,
   fetchPersonalAnalytics,
-  fetchPublicProfile,
   rejectFriendRequest,
   removeFriend,
   searchUsers,
@@ -24,6 +19,17 @@ import {
   uploadMyAvatar,
 } from '../../services/profile'
 import './ProfilePage.css'
+
+const SubmissionDonutChart = lazy(() =>
+  import('../../components/Analytics/AnalyticsCharts').then((m) => ({
+    default: m.SubmissionDonutChart,
+  }))
+)
+const ProductivityTrendChart = lazy(() =>
+  import('../../components/Analytics/AnalyticsCharts').then((m) => ({
+    default: m.ProductivityTrendChart,
+  }))
+)
 
 const DEFAULT_APPEARANCE = {
   bg_type: 'default',
@@ -159,16 +165,19 @@ export function ProfilePage({ onViewProfile }) {
     setOutgoingReqs(reqs.outgoing || [])
   }, [])
 
-  const loadAnalytics = useCallback(async (range) => {
-    const data = await fetchPersonalAnalytics(range)
+  const loadAnalytics = useCallback(async (range, { force = false } = {}) => {
+    const data = await fetchPersonalAnalytics(range, { force })
     setAnalytics(data)
   }, [])
 
+  // Initial mount: load friends and initial analytics in parallel
+  const initialAnalyticsLoadedRef = useRef(false)
   useEffect(() => {
     let active = true
     ;(async () => {
       try {
-        await Promise.all([loadFriendsData(), loadAnalytics(analyticsRange)])
+        await Promise.all([loadFriendsData(), loadAnalytics('weekly')])
+        initialAnalyticsLoadedRef.current = true
       } catch (error) {
         if (active) {
           setFeedback({
@@ -183,7 +192,42 @@ export function ProfilePage({ onViewProfile }) {
     return () => {
       active = false
     }
-  }, [loadFriendsData, loadAnalytics, analyticsRange])
+  }, [loadFriendsData, loadAnalytics])
+
+  // Toggling Weekly / Monthly ONLY re-fetches analytics (never friends/requests)
+  useEffect(() => {
+    if (!initialAnalyticsLoadedRef.current) return undefined
+    let active = true
+    fetchPersonalAnalytics(analyticsRange)
+      .then((data) => {
+        if (active) setAnalytics(data)
+      })
+      .catch((error) => {
+        if (active) {
+          setFeedback({
+            type: 'error',
+            message: error.message || 'Failed to load analytics.',
+          })
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [analyticsRange])
+
+  // Refresh fresh data immediately when hidden tab becomes visible again
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        Promise.all([
+          loadFriendsData(),
+          loadAnalytics(analyticsRange, { force: true }),
+        ]).catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [analyticsRange, loadFriendsData, loadAnalytics])
 
   const handleSaveProfile = async (event) => {
     event.preventDefault()
@@ -477,7 +521,7 @@ export function ProfilePage({ onViewProfile }) {
 
             <article className="tf-card kpi-card">
               <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--green">✓</span>
+                <span className="kpi-icon kpi-icon--green">âœ“</span>
                 <span className="kpi-label">Completed Work</span>
               </div>
               <strong className="kpi-value">{analytics.completed_submissions}</strong>
@@ -488,68 +532,70 @@ export function ProfilePage({ onViewProfile }) {
 
             <article className="tf-card kpi-card">
               <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--amber">⏳</span>
+                <span className="kpi-icon kpi-icon--amber">â³</span>
                 <span className="kpi-label">Pending Review</span>
               </div>
               <strong className="kpi-value">{analytics.pending_submissions}</strong>
               <span className="kpi-foot">
-                {analytics.reviewed_submissions} reviewed · {analytics.total_friends} friends
+                {analytics.reviewed_submissions} reviewed Â· {analytics.total_friends} friends
               </span>
             </article>
           </div>
 
-          <div className="analytics-charts-grid">
-            <article className="tf-card">
-              <div className="tf-card-head">
-                <div>
-                  <h2 id="analytics-heading" className="tf-card-title">
-                    Submission Breakdown
-                  </h2>
-                  <p className="tf-card-desc">
-                    Live distribution calculated from your database submissions.
-                  </p>
+          <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading charts...</div></div>}>
+            <div className="analytics-charts-grid">
+              <article className="tf-card">
+                <div className="tf-card-head">
+                  <div>
+                    <h2 id="analytics-heading" className="tf-card-title">
+                      Submission Breakdown
+                    </h2>
+                    <p className="tf-card-desc">
+                      Live distribution calculated from your database submissions.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <SubmissionDonutChart
-                completed={analytics.completed_submissions}
-                reviewed={analytics.reviewed_submissions}
-                pending={analytics.pending_submissions}
-                total={analytics.total_submissions}
-              />
-            </article>
+                <SubmissionDonutChart
+                  completed={analytics.completed_submissions}
+                  reviewed={analytics.reviewed_submissions}
+                  pending={analytics.pending_submissions}
+                  total={analytics.total_submissions}
+                />
+              </article>
 
-            <article className="tf-card">
-              <div className="tf-card-head">
-                <div>
-                  <h2 className="tf-card-title">Productivity Trend</h2>
-                  <p className="tf-card-desc">
-                    Actual work submissions and team messages over time.
-                  </p>
+              <article className="tf-card">
+                <div className="tf-card-head">
+                  <div>
+                    <h2 className="tf-card-title">Productivity Trend</h2>
+                    <p className="tf-card-desc">
+                      Actual work submissions and team messages over time.
+                    </p>
+                  </div>
+                  <div className="workspace-filter-pills" role="group" aria-label="Analytics range">
+                    <button
+                      type="button"
+                      className={`filter-pill ${
+                        analyticsRange === 'weekly' ? 'filter-pill--active' : ''
+                      }`}
+                      onClick={() => setAnalyticsRange('weekly')}
+                    >
+                      Weekly
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${
+                        analyticsRange === 'monthly' ? 'filter-pill--active' : ''
+                      }`}
+                      onClick={() => setAnalyticsRange('monthly')}
+                    >
+                      Monthly
+                    </button>
+                  </div>
                 </div>
-                <div className="workspace-filter-pills" role="group" aria-label="Analytics range">
-                  <button
-                    type="button"
-                    className={`filter-pill ${
-                      analyticsRange === 'weekly' ? 'filter-pill--active' : ''
-                    }`}
-                    onClick={() => setAnalyticsRange('weekly')}
-                  >
-                    Weekly
-                  </button>
-                  <button
-                    type="button"
-                    className={`filter-pill ${
-                      analyticsRange === 'monthly' ? 'filter-pill--active' : ''
-                    }`}
-                    onClick={() => setAnalyticsRange('monthly')}
-                  >
-                    Monthly
-                  </button>
-                </div>
-              </div>
-              <ProductivityTrendChart series={analytics.activity_series} />
-            </article>
-          </div>
+                <ProductivityTrendChart series={analytics.activity_series} />
+              </article>
+            </div>
+          </Suspense>
 
           {analytics.submissions_by_team.length > 0 && (
             <article className="tf-card">
@@ -945,7 +991,7 @@ export function ProfilePage({ onViewProfile }) {
                         <strong>{item.user.full_name}</strong>
                         <span>
                           @{item.user.username}
-                          {item.user.job_title ? ` · ${item.user.job_title}` : ''}
+                          {item.user.job_title ? ` Â· ${item.user.job_title}` : ''}
                         </span>
                       </div>
                     </button>
@@ -995,7 +1041,7 @@ export function ProfilePage({ onViewProfile }) {
                 aria-label="Close visibility settings"
                 onClick={() => setVisibilityModalOpen(false)}
               >
-                ×
+                Ã—
               </button>
             </div>
 
@@ -1074,7 +1120,7 @@ export function ProfilePage({ onViewProfile }) {
                 aria-label="Close appearance settings"
                 onClick={() => setAppearanceModalOpen(false)}
               >
-                ×
+                Ã—
               </button>
             </div>
 
@@ -1273,7 +1319,7 @@ export function ProfilePage({ onViewProfile }) {
                             }))
                           }
                         >
-                          {!hex && '∅'}
+                          {!hex && 'âˆ…'}
                         </button>
                       ))}
                     </div>
@@ -1344,7 +1390,7 @@ export function ProfilePage({ onViewProfile }) {
                 aria-label="Close notification preferences"
                 onClick={() => setNotifModalOpen(false)}
               >
-                ×
+                Ã—
               </button>
             </div>
 
@@ -1388,346 +1434,6 @@ export function ProfilePage({ onViewProfile }) {
             </form>
           </div>
         </div>
-      )}
-    </div>
-  )
-}
-
-export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
-  const [profile, setProfile] = useState(null)
-  const [range, setRange] = useState('weekly')
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState({ type: '', message: '' })
-
-  const reloadProfile = useCallback(async (nextRange) => {
-    const data = await fetchPublicProfile(userId, nextRange)
-    setProfile(data)
-  }, [userId])
-
-  useEffect(() => {
-    let active = true
-    fetchPublicProfile(userId, range)
-      .then((data) => {
-        if (active) setProfile(data)
-      })
-      .catch((error) => {
-        if (active) {
-          setFeedback({ type: 'error', message: error.message || 'Could not load profile.' })
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [userId, range])
-
-  const runFriendAction = async (actionFn, successMsg) => {
-    setBusy(true)
-    setFeedback({ type: '', message: '' })
-    try {
-      await actionFn()
-      await reloadProfile(range)
-      setFeedback({ type: 'success', message: successMsg })
-    } catch (error) {
-      setFeedback({ type: 'error', message: error.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="tf-loading-screen" style={{ minHeight: '50vh', background: 'transparent' }}>
-        <div className="tf-spinner" />
-        <span>Loading user profile...</span>
-      </div>
-    )
-  }
-
-  if (!profile) {
-    return (
-      <div className="profile-page">
-        <button type="button" className="tf-btn tf-btn--secondary tf-btn--sm" onClick={onBack}>
-          ← Back
-        </button>
-        <div className="tf-card">
-          <div className="tf-empty">
-            <strong>Profile unavailable</strong>
-            {feedback.message || 'This user could not be found.'}
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const vis = profile.visible_sections || {}
-  const displayName = vis.basic_info && profile.full_name ? profile.full_name : `@${profile.username}`
-  const hasAnyKpi =
-    vis.teams_joined || vis.total_submissions || vis.completed_work || vis.pending_review
-  const hasAnyChart = vis.submission_breakdown || vis.productivity_trends
-  const hasAnyWorkSection = hasAnyKpi || hasAnyChart || vis.work_by_team
-
-  return (
-    <div className="profile-page">
-      <div className="tf-page-head">
-        <div className="public-head-left">
-          <button type="button" className="tf-btn tf-btn--secondary tf-btn--sm" onClick={onBack}>
-            ← Back
-          </button>
-          <div>
-            <h1 className="tf-page-title">{displayName}</h1>
-            <p className="tf-page-subtitle">@{profile.username}</p>
-          </div>
-        </div>
-      </div>
-
-      {feedback.message && (
-        <div className={`tf-alert tf-alert--${feedback.type}`} role="status">
-          {feedback.message}
-        </div>
-      )}
-
-      {/* Profile Header & Friendship Actions */}
-      <section className="tf-card public-profile-header">
-        <div className="public-profile-identity">
-          <Avatar
-            src={vis.basic_info ? profile.avatar_url : null}
-            name={displayName}
-            size={72}
-          />
-          <div>
-            <h2 className="public-profile-name">{displayName}</h2>
-            <p className="public-profile-handle">
-              @{profile.username}
-              {vis.basic_info && profile.job_title ? ` · ${profile.job_title}` : ''}
-            </p>
-            {vis.bio ? (
-              <p className="public-profile-bio">
-                {profile.bio || 'No bio added yet.'}
-              </p>
-            ) : (
-              <p className="public-profile-private-note">Bio is private.</p>
-            )}
-          </div>
-        </div>
-
-        {profile.relationship !== 'self' && (
-          <div className="public-profile-actions">
-            {profile.relationship === 'none' && (
-              <button
-                type="button"
-                className="tf-btn tf-btn--primary tf-btn--sm"
-                disabled={busy}
-                onClick={() =>
-                  runFriendAction(
-                    () => sendFriendRequest(profile.id),
-                    'Friend request sent.'
-                  )
-                }
-              >
-                Add Friend
-              </button>
-            )}
-            {profile.relationship === 'request_sent' && (
-              <span className="tf-badge tf-badge--pending">Friend Request Sent</span>
-            )}
-            {profile.relationship === 'request_received' && (
-              <>
-                <button
-                  type="button"
-                  className="tf-btn tf-btn--primary tf-btn--sm"
-                  disabled={busy}
-                  onClick={() =>
-                    runFriendAction(
-                      () => acceptFriendRequest(profile.pending_request_id),
-                      'Friend request accepted!'
-                    )
-                  }
-                >
-                  Accept Request
-                </button>
-                <button
-                  type="button"
-                  className="tf-btn tf-btn--secondary tf-btn--sm"
-                  disabled={busy}
-                  onClick={() =>
-                    runFriendAction(
-                      () => rejectFriendRequest(profile.pending_request_id),
-                      'Friend request declined.'
-                    )
-                  }
-                >
-                  Reject Request
-                </button>
-              </>
-            )}
-            {profile.relationship === 'friend' && (
-              <button
-                type="button"
-                className="tf-btn tf-btn--danger tf-btn--sm"
-                disabled={busy}
-                onClick={() => {
-                  if (!window.confirm(`Remove ${displayName} from your friends?`)) return
-                  runFriendAction(
-                    () => removeFriend(profile.id),
-                    'Removed from friends.'
-                  )
-                }}
-              >
-                Remove Friend
-              </button>
-            )}
-            {profile.shares_team && profile.shared_team_id && (
-              <button
-                type="button"
-                className="tf-btn tf-btn--secondary tf-btn--sm"
-                onClick={() => onOpenWorkspace?.(profile.shared_team_id)}
-              >
-                Message ({profile.shared_team_name})
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Permitted Analytics Sections Only */}
-      {hasAnyKpi && (
-        <div className="analytics-kpi-grid">
-          {vis.teams_joined && profile.total_teams_joined !== null && (
-            <article className="tf-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--orange">T</span>
-                <span className="kpi-label">Teams Joined</span>
-              </div>
-              <strong className="kpi-value">{profile.total_teams_joined}</strong>
-              <span className="kpi-foot">{profile.owned_teams} owned</span>
-            </article>
-          )}
-          {vis.total_submissions && profile.total_submissions !== null && (
-            <article className="tf-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--blue">W</span>
-                <span className="kpi-label">Total Submissions</span>
-              </div>
-              <strong className="kpi-value">{profile.total_submissions}</strong>
-              <span className="kpi-foot">
-                {profile.total_messages_sent} team messages sent
-              </span>
-            </article>
-          )}
-          {vis.completed_work && profile.completed_submissions !== null && (
-            <article className="tf-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--green">✓</span>
-                <span className="kpi-label">Completed Work</span>
-              </div>
-              <strong className="kpi-value">{profile.completed_submissions}</strong>
-              <span className="kpi-foot">{profile.completion_rate}% completion rate</span>
-            </article>
-          )}
-          {vis.pending_review && profile.pending_submissions !== null && (
-            <article className="tf-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--amber">⏳</span>
-                <span className="kpi-label">Pending Review</span>
-              </div>
-              <strong className="kpi-value">{profile.pending_submissions}</strong>
-              <span className="kpi-foot">{profile.reviewed_submissions} reviewed</span>
-            </article>
-          )}
-        </div>
-      )}
-
-      {hasAnyChart && (
-        <div className="analytics-charts-grid">
-          {vis.submission_breakdown && profile.submission_breakdown && (
-            <article className="tf-card">
-              <div className="tf-card-head">
-                <div>
-                  <h2 className="tf-card-title">Submission Breakdown</h2>
-                  <p className="tf-card-desc">Work distribution across submission statuses.</p>
-                </div>
-              </div>
-              <SubmissionDonutChart
-                completed={profile.submission_breakdown.completed}
-                reviewed={profile.submission_breakdown.reviewed}
-                pending={profile.submission_breakdown.pending}
-                total={profile.submission_breakdown.total}
-              />
-            </article>
-          )}
-          {vis.productivity_trends && profile.activity_series && (
-            <article className="tf-card">
-              <div className="tf-card-head">
-                <div>
-                  <h2 className="tf-card-title">Productivity Trend</h2>
-                  <p className="tf-card-desc">Submissions and team messages over time.</p>
-                </div>
-                <div className="workspace-filter-pills" role="group" aria-label="Analytics range">
-                  <button
-                    type="button"
-                    className={`filter-pill ${range === 'weekly' ? 'filter-pill--active' : ''}`}
-                    onClick={() => setRange('weekly')}
-                  >
-                    Weekly
-                  </button>
-                  <button
-                    type="button"
-                    className={`filter-pill ${range === 'monthly' ? 'filter-pill--active' : ''}`}
-                    onClick={() => setRange('monthly')}
-                  >
-                    Monthly
-                  </button>
-                </div>
-              </div>
-              <ProductivityTrendChart series={profile.activity_series} />
-            </article>
-          )}
-        </div>
-      )}
-
-      {vis.work_by_team && profile.submissions_by_team && profile.submissions_by_team.length > 0 && (
-        <article className="tf-card">
-          <div className="tf-card-head">
-            <div>
-              <h2 className="tf-card-title">Work by Team</h2>
-              <p className="tf-card-desc">Submission progress across joined teams.</p>
-            </div>
-          </div>
-          <div className="team-breakdown-grid">
-            {profile.submissions_by_team.map((item) => {
-              const pct = item.total > 0 ? Math.round((item.completed / item.total) * 100) : 0
-              return (
-                <div key={item.team_id} className="team-breakdown-item">
-                  <div className="team-breakdown-head">
-                    <strong>{item.team_name}</strong>
-                    <span>
-                      {item.completed}/{item.total} completed
-                    </span>
-                  </div>
-                  <div className="analytics-bar-track">
-                    <div
-                      className="analytics-bar-fill"
-                      style={{ width: `${pct}%`, backgroundColor: '#F97316' }}
-                    />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </article>
-      )}
-
-      {!hasAnyWorkSection && (
-        <section className="tf-card">
-          <div className="tf-empty">
-            <strong>Work analysis is restricted</strong>
-            This user has limited visibility on their work statistics.
-          </div>
-        </section>
       )}
     </div>
   )

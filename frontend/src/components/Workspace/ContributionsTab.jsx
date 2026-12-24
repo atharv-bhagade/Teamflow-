@@ -57,6 +57,16 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
     }
   }, [teamId, selectedUserId, onFeedback])
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadContributions(selectedUserId).catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [selectedUserId, loadContributions])
+
   const handleTogglePublic = async () => {
     if (!isOwner || toggling || !data) return
     setToggling(true)

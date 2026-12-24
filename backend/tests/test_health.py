@@ -20,6 +20,12 @@ def test_health_endpoint(client):
     assert "database_ssl" in body
 
 
+def test_gzip_compression_enabled(client):
+    res = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.headers.get("content-encoding") == "gzip"
+
+
 def test_health_endpoint_hides_password_on_db_error(client):
     secret = "SuperSecretAivenPassword!123"
     with patch("app.main.engine.connect", side_effect=RuntimeError(f"failed with {secret}")):

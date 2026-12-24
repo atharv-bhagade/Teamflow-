@@ -60,6 +60,16 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
     }
   }, [teamId, onFeedback])
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadPosts().catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [loadPosts])
+
   const openCreateModal = () => {
     setEditingPost(null)
     setTitle('')

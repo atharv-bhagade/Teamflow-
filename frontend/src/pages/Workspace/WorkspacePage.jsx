@@ -1,8 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
-import { BlogTab } from '../../components/Workspace/BlogTab'
-import { ContributionsTab } from '../../components/Workspace/ContributionsTab'
-import { TasksTab } from '../../components/Workspace/TasksTab'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
 import { fetchMyTeams, fetchTeamDetail, recoverTeamLeadership } from '../../services/teams'
@@ -21,6 +18,18 @@ import {
   updateSubmissionStatus,
 } from '../../services/workspace'
 import './WorkspacePage.css'
+
+const BlogTab = lazy(() =>
+  import('../../components/Workspace/BlogTab').then((m) => ({ default: m.BlogTab }))
+)
+const ContributionsTab = lazy(() =>
+  import('../../components/Workspace/ContributionsTab').then((m) => ({
+    default: m.ContributionsTab,
+  }))
+)
+const TasksTab = lazy(() =>
+  import('../../components/Workspace/TasksTab').then((m) => ({ default: m.TasksTab }))
+)
 
 const EDIT_WINDOW_MS = 5 * 60 * 1000
 
@@ -85,14 +94,25 @@ export function WorkspacePage({
   const messageRefs = useRef({})
 
   const activeTeamId = selectedTeamId || teams[0]?.id || null
+  const showMineOnlyRef = useRef(showMineOnly)
+  const selectedTeamIdRef = useRef(selectedTeamId)
 
+  useEffect(() => {
+    showMineOnlyRef.current = showMineOnly
+  }, [showMineOnly])
+
+  useEffect(() => {
+    selectedTeamIdRef.current = selectedTeamId
+  }, [selectedTeamId])
+
+  // Fetch team list once on mount (reuses shared cache; never re-fetches on team switch)
   useEffect(() => {
     let active = true
     fetchMyTeams()
       .then((list) => {
         if (!active) return
         setTeams(list)
-        if (!selectedTeamId && list.length > 0) {
+        if (!selectedTeamIdRef.current && list.length > 0) {
           onSelectTeamId(list[0].id)
         }
       })
@@ -107,46 +127,44 @@ export function WorkspacePage({
     return () => {
       active = false
     }
-  }, [selectedTeamId, onSelectTeamId])
+  }, [onSelectTeamId])
 
-  const loadWorkspaceData = useCallback(
-    async (teamId, { silent = false } = {}) => {
-      if (!teamId) {
-        setTeamDetail(null)
-        return
+  const loadWorkspaceData = useCallback(async (teamId, { silent = false } = {}) => {
+    if (!teamId) {
+      setTeamDetail(null)
+      return
+    }
+    if (!silent) setLoadingWorkspace(true)
+    try {
+      const [detail, subs, msgs, acts] = await Promise.all([
+        fetchTeamDetail(teamId),
+        fetchTeamSubmissions(teamId, { mineOnly: showMineOnlyRef.current }),
+        fetchTeamMessages(teamId),
+        fetchTeamActivity(teamId),
+      ])
+      setTeamDetail(detail)
+      setSubmissions(subs)
+      setMessages(msgs)
+      setActivity(acts)
+    } catch (error) {
+      if (!silent) {
+        setFeedback({
+          type: 'error',
+          message: error.message || 'Could not load team workspace.',
+        })
       }
-      if (!silent) setLoadingWorkspace(true)
-      try {
-        const [detail, subs, msgs, acts] = await Promise.all([
-          fetchTeamDetail(teamId),
-          fetchTeamSubmissions(teamId, { mineOnly: showMineOnly }),
-          fetchTeamMessages(teamId),
-          fetchTeamActivity(teamId),
-        ])
-        setTeamDetail(detail)
-        setSubmissions(subs)
-        setMessages(msgs)
-        setActivity(acts)
-      } catch (error) {
-        if (!silent) {
-          setFeedback({
-            type: 'error',
-            message: error.message || 'Could not load team workspace.',
-          })
-        }
-      } finally {
-        if (!silent) setLoadingWorkspace(false)
-      }
-    },
-    [showMineOnly]
-  )
+    } finally {
+      if (!silent) setLoadingWorkspace(false)
+    }
+  }, [])
 
+  // Load workspace data when switching teams
   useEffect(() => {
     if (!activeTeamId) return undefined
     let active = true
     Promise.all([
       fetchTeamDetail(activeTeamId),
-      fetchTeamSubmissions(activeTeamId, { mineOnly: showMineOnly }),
+      fetchTeamSubmissions(activeTeamId, { mineOnly: showMineOnlyRef.current }),
       fetchTeamMessages(activeTeamId),
       fetchTeamActivity(activeTeamId),
     ])
@@ -165,19 +183,62 @@ export function WorkspacePage({
           })
         }
       })
+      .finally(() => {
+        if (active) setLoadingWorkspace(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [activeTeamId])
+
+  // Toggling "All Team / Mine" ONLY re-fetches submissions (never detail, chat, or activity)
+  const initialFilterTeamRef = useRef(null)
+  useEffect(() => {
+    if (!activeTeamId) return undefined
+    if (initialFilterTeamRef.current !== activeTeamId) {
+      initialFilterTeamRef.current = activeTeamId
+      return undefined
+    }
+    let active = true
+    fetchTeamSubmissions(activeTeamId, { mineOnly: showMineOnly })
+      .then((subs) => {
+        if (active) setSubmissions(subs)
+      })
+      .catch((error) => {
+        if (active) {
+          setFeedback({
+            type: 'error',
+            message: error.message || 'Could not filter work submissions.',
+          })
+        }
+      })
     return () => {
       active = false
     }
   }, [activeTeamId, showMineOnly])
 
-  // Gentle polling for team messages & activity while viewing a workspace
+  // Poll fresh overview data every 10s ONLY when on Overview sub-tab & tab is visible;
+  // immediately refresh fresh data when a hidden tab becomes visible again.
   useEffect(() => {
     if (!activeTeamId) return undefined
     const timer = setInterval(() => {
-      loadWorkspaceData(activeTeamId, { silent: true })
+      if (activeSubTab === 'overview' && document.visibilityState === 'visible') {
+        loadWorkspaceData(activeTeamId, { silent: true })
+      }
     }, 10000)
-    return () => clearInterval(timer)
-  }, [activeTeamId, loadWorkspaceData])
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadWorkspaceData(activeTeamId, { silent: true })
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [activeTeamId, activeSubTab, loadWorkspaceData])
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -465,7 +526,7 @@ export function WorkspacePage({
         </div>
       )}
 
-      {loadingWorkspace || !teamDetail ? (
+      {loadingWorkspace || !teamDetail || teamDetail.id !== activeTeamId ? (
         <div className="tf-loading-screen" style={{ minHeight: '35vh', background: 'transparent' }}>
           <div className="tf-spinner" />
           <span>Opening team workspace...</span>
@@ -578,31 +639,37 @@ export function WorkspacePage({
           </nav>
 
           {activeSubTab === 'tasks' && (
-            <TasksTab
-              key={`tasks-${teamDetail.id}`}
-              teamDetail={teamDetail}
-              currentUser={user}
-              onFeedback={handleSubTabFeedback}
-            />
+            <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading tasks...</div></div>}>
+              <TasksTab
+                key={`tasks-${teamDetail.id}`}
+                teamDetail={teamDetail}
+                currentUser={user}
+                onFeedback={handleSubTabFeedback}
+              />
+            </Suspense>
           )}
 
           {activeSubTab === 'contributions' && (
-            <ContributionsTab
-              key={`contrib-${teamDetail.id}`}
-              teamDetail={teamDetail}
-              onFeedback={handleSubTabFeedback}
-              onTeamUpdated={() => loadWorkspaceData(activeTeamId, { silent: true })}
-            />
+            <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading contributions...</div></div>}>
+              <ContributionsTab
+                key={`contrib-${teamDetail.id}`}
+                teamDetail={teamDetail}
+                onFeedback={handleSubTabFeedback}
+                onTeamUpdated={() => loadWorkspaceData(activeTeamId, { silent: true })}
+              />
+            </Suspense>
           )}
 
           {activeSubTab === 'blog' && (
-            <BlogTab
-              key={`blog-${teamDetail.id}`}
-              teamDetail={teamDetail}
-              currentUser={user}
-              onFeedback={handleSubTabFeedback}
-              onTeamUpdated={() => loadWorkspaceData(activeTeamId, { silent: true })}
-            />
+            <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading team blog...</div></div>}>
+              <BlogTab
+                key={`blog-${teamDetail.id}`}
+                teamDetail={teamDetail}
+                currentUser={user}
+                onFeedback={handleSubTabFeedback}
+                onTeamUpdated={() => loadWorkspaceData(activeTeamId, { silent: true })}
+              />
+            </Suspense>
           )}
 
           {activeSubTab === 'overview' && (

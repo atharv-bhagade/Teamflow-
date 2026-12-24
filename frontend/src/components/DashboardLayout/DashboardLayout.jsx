@@ -70,12 +70,25 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
     }
 
     loadAlerts()
-    const timer = setInterval(loadAlerts, 60000)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadAlerts()
+      }
+    }, 60000)
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadAlerts()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [activeTab])
+  }, [])
 
   useEffect(() => {
     if (!notifOpen) return undefined

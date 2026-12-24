@@ -1612,12 +1612,16 @@ def evaluate_due_task_deadlines(
 ) -> int:
     """Dispatch deduplicated 48h, 24h, 5h, 1h, 10m (urgent), and overdue task alerts."""
     current = now or datetime.now(timezone.utc)
+    cutoff = current + timedelta(hours=48, minutes=1)
+    if db.bind is not None and db.bind.dialect.name == "sqlite":
+        cutoff = cutoff.replace(tzinfo=None)
     stmt = (
         select(Task)
         .options(selectinload(Task.assignee), selectinload(Task.team))
         .where(
             Task.status != TaskStatus.COMPLETED,
             Task.deadline.is_not(None),
+            Task.deadline <= cutoff,
             Task.assignee_id.is_not(None),
         )
     )
