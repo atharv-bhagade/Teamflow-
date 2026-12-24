@@ -1,4 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { ServerWakeBanner } from './components/Feedback/Feedback'
+import {
+  AuthPageSkeleton,
+  ProfilePageSkeleton,
+  PublicProfileSkeleton,
+  TeamsPageSkeleton,
+  WorkspacePageSkeleton,
+} from './components/Skeleton/Skeleton'
 import { AuthProvider, useAuth } from './context/AuthContext'
 
 const DashboardLayout = lazy(() =>
@@ -141,7 +149,7 @@ function AppRouter() {
 
   if (!isAuthenticated) {
     return (
-      <Suspense fallback={<RouteFallback label="Loading..." />}>
+      <Suspense fallback={<AuthPageSkeleton />}>
         {pathname === '/login' ? (
           <LoginPage onNavigate={navigate} />
         ) : (
@@ -153,20 +161,20 @@ function AppRouter() {
 
   const activeTab = getTabFromPath(pathname)
 
+  const pageSkeleton = viewingUserId ? (
+    <PublicProfileSkeleton />
+  ) : activeTab === 'workspace' ? (
+    <WorkspacePageSkeleton />
+  ) : activeTab === 'profile' ? (
+    <ProfilePageSkeleton />
+  ) : (
+    <TeamsPageSkeleton />
+  )
+
   return (
     <Suspense fallback={<RouteFallback label="Loading TeamFlow..." />}>
       <DashboardLayout activeTab={activeTab} onSelectTab={handleSelectTab}>
-        <Suspense
-          fallback={
-            <div
-              className="tf-loading-screen"
-              style={{ minHeight: '50vh', background: 'transparent' }}
-            >
-              <div className="tf-spinner" />
-              <span>Loading view...</span>
-            </div>
-          }
-        >
+        <Suspense fallback={pageSkeleton}>
           {viewingUserId ? (
             <PublicProfileView
               userId={viewingUserId}
@@ -203,6 +211,7 @@ function AppRouter() {
 function App() {
   return (
     <AuthProvider>
+      <ServerWakeBanner />
       <AppRouter />
     </AuthProvider>
   )

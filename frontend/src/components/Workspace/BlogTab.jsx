@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Avatar } from '../Avatar'
+import { ButtonSpinner, ErrorState } from '../Feedback/Feedback'
+import { BlogTabSkeleton } from '../Skeleton/Skeleton'
 import { updateTeam } from '../../services/teams'
 import {
   createTeamBlogPost,
@@ -28,6 +30,7 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
 
   const [posts, setPosts] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [togglingPerm, setTogglingPerm] = useState(false)
   const [busyId, setBusyId] = useState(null)
 
@@ -38,19 +41,36 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
   const [content, setContent] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const loadPosts = useCallback(async () => {
-    const list = await fetchTeamBlog(teamId)
-    setPosts(list)
+  const loadPosts = useCallback(async ({ showSkeleton = false } = {}) => {
+    if (showSkeleton) setLoading(true)
+    setLoadError('')
+    try {
+      const list = await fetchTeamBlog(teamId)
+      setPosts(list)
+    } catch (error) {
+      const msg = error.message || 'Could not load team blog.'
+      setLoadError(msg)
+      throw error
+    } finally {
+      if (showSkeleton) setLoading(false)
+    }
   }, [teamId])
 
   useEffect(() => {
     let active = true
     fetchTeamBlog(teamId)
       .then((list) => {
-        if (active) setPosts(list)
+        if (active) {
+          setPosts(list)
+          setLoadError('')
+        }
       })
       .catch((error) => {
-        if (active) onFeedback('error', error.message || 'Could not load team blog.')
+        if (active) {
+          const msg = error.message || 'Could not load team blog.'
+          setLoadError(msg)
+          onFeedback('error', msg)
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -149,9 +169,17 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
   }
 
   if (loading) {
+    return <BlogTabSkeleton />
+  }
+
+  if (loadError && posts.length === 0) {
     return (
       <div className="tf-card">
-        <div className="tf-empty">Loading team blog...</div>
+        <ErrorState
+          title="Could not load team blog"
+          message={loadError}
+          onRetry={() => loadPosts({ showSkeleton: true }).catch(() => {})}
+        />
       </div>
     )
   }
@@ -183,7 +211,10 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
                 disabled={togglingPerm}
                 onClick={handleToggleMemberBlogs}
               >
-                {teamDetail.allow_member_blogs ? 'Restrict to Leadership' : 'Allow Members'}
+                {togglingPerm && <ButtonSpinner />}
+                <span>
+                  {teamDetail.allow_member_blogs ? 'Restrict to Leadership' : 'Allow Members'}
+                </span>
               </button>
             )}
             {canCreate && (
@@ -336,7 +367,8 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
                   className="tf-btn tf-btn--primary"
                   disabled={saving}
                 >
-                  {saving ? 'Saving...' : editingPost ? 'Save Post' : 'Publish Post'}
+                  {saving && <ButtonSpinner />}
+                  <span>{saving ? 'Saving...' : editingPost ? 'Save Post' : 'Publish Post'}</span>
                 </button>
               </div>
             </form>

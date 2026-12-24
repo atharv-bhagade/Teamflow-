@@ -1,0 +1,112 @@
+/* Inline Button Spinner */
+.tf-btn-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: tf-btn-spin 0.65s linear infinite;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+@keyframes tf-btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Global "Waking up the server" banner */
+.tf-wake-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  max-width: min(520px, calc(100vw - 24px));
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(255, 247, 237, 0.97);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid #fed7aa;
+  box-shadow:
+    0 4px 14px -4px rgba(15, 23, 42, 0.14),
+    0 12px 30px -10px rgba(249, 115, 22, 0.25);
+  color: #9a3412;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.tf-wake-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f97316;
+  flex-shrink: 0;
+  animation: tf-wake-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tf-wake-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.45;
+  }
+}
+
+/* Reusable Error State with Retry */
+.tf-error-state {
+  padding: 32px 20px;
+  text-align: center;
+  border-radius: 18px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.tf-error-state-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #fee2e2;
+  color: #dc2626;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tf-error-state-title {
+  margin: 0;
+  font-family: var(--tf-font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: #991b1b;
+}
+
+.tf-error-state-msg {
+  margin: 0;
+  max-width: 440px;
+  font-size: 13.5px;
+  color: #7f1d1d;
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tf-btn-spinner,
+  .tf-wake-dot {
+    animation: none;
+  }
+}

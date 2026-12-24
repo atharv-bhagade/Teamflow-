@@ -1,5 +1,7 @@
 ﻿import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
+import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
+import { ChartsSkeleton, ProfilePageSkeleton } from '../../components/Skeleton/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
 import {
@@ -154,6 +156,8 @@ export function ProfilePage({ onViewProfile }) {
   const [analyticsRange, setAnalyticsRange] = useState('weekly')
   const [analytics, setAnalytics] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [busyFriendKey, setBusyFriendKey] = useState('')
 
   const loadFriendsData = useCallback(async () => {
     const [friendList, reqs] = await Promise.all([
@@ -170,6 +174,24 @@ export function ProfilePage({ onViewProfile }) {
     setAnalytics(data)
   }, [])
 
+  const loadInitialProfile = useCallback(
+    async ({ force = false, showSkeleton = false } = {}) => {
+      if (showSkeleton) setLoading(true)
+      setLoadError('')
+      try {
+        await Promise.all([loadFriendsData(), loadAnalytics('weekly', { force })])
+        initialAnalyticsLoadedRef.current = true
+      } catch (error) {
+        const msg = error.message || 'Failed to load profile dashboard.'
+        setLoadError(msg)
+        setFeedback({ type: 'error', message: msg })
+      } finally {
+        setLoading(false)
+      }
+    },
+    [loadFriendsData, loadAnalytics]
+  )
+
   // Initial mount: load friends and initial analytics in parallel
   const initialAnalyticsLoadedRef = useRef(false)
   useEffect(() => {
@@ -178,12 +200,11 @@ export function ProfilePage({ onViewProfile }) {
       try {
         await Promise.all([loadFriendsData(), loadAnalytics('weekly')])
         initialAnalyticsLoadedRef.current = true
+        if (active) setLoadError('')
       } catch (error) {
         if (active) {
-          setFeedback({
-            type: 'error',
-            message: error.message || 'Failed to load profile dashboard.',
-          })
+          const msg = error.message || 'Failed to load profile dashboard.'
+          setLoadError(msg)
         }
       } finally {
         if (active) setLoading(false)
@@ -421,59 +442,88 @@ export function ProfilePage({ onViewProfile }) {
   }
 
   const handleSendFriendRequest = async (receiverId) => {
+    setBusyFriendKey(`send-${receiverId}`)
     try {
       await sendFriendRequest(receiverId)
       setFeedback({ type: 'success', message: 'Friend request sent.' })
       await Promise.all([loadFriendsData(), refreshSearchIfActive()])
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setBusyFriendKey('')
     }
   }
 
   const handleAcceptRequest = async (requestId) => {
+    setBusyFriendKey(`accept-${requestId}`)
     try {
       await acceptFriendRequest(requestId)
       setFeedback({ type: 'success', message: 'Friend request accepted!' })
       await Promise.all([
         loadFriendsData(),
-        loadAnalytics(analyticsRange),
+        loadAnalytics(analyticsRange, { force: true }),
         refreshSearchIfActive(),
       ])
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setBusyFriendKey('')
     }
   }
 
   const handleRejectRequest = async (requestId) => {
+    setBusyFriendKey(`reject-${requestId}`)
     try {
       await rejectFriendRequest(requestId)
       setFeedback({ type: 'success', message: 'Friend request declined.' })
       await Promise.all([loadFriendsData(), refreshSearchIfActive()])
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setBusyFriendKey('')
     }
   }
 
   const handleRemoveFriend = async (friendUserId, friendName) => {
     if (!window.confirm(`Remove ${friendName} from your friends list?`)) return
+    setBusyFriendKey(`remove-${friendUserId}`)
     try {
       await removeFriend(friendUserId)
       setFeedback({ type: 'success', message: `Removed ${friendName} from friends.` })
       await Promise.all([
         loadFriendsData(),
-        loadAnalytics(analyticsRange),
+        loadAnalytics(analyticsRange, { force: true }),
         refreshSearchIfActive(),
       ])
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setBusyFriendKey('')
     }
   }
 
   if (loading) {
+    return <ProfilePageSkeleton />
+  }
+
+  if (loadError && !analytics) {
     return (
-      <div className="tf-loading-screen" style={{ minHeight: '50vh', background: 'transparent' }}>
-        <div className="tf-spinner" />
-        <span>Loading your profile &amp; analytics...</span>
+      <div className="profile-page">
+        <div className="tf-page-head">
+          <div>
+            <h1 className="tf-page-title">Profile &amp; Work Analysis</h1>
+            <p className="tf-page-subtitle">
+              Manage your personal profile, connect with teammates, and track real work metrics.
+            </p>
+          </div>
+        </div>
+        <div className="tf-card">
+          <ErrorState
+            title="Could not load profile dashboard"
+            message={loadError}
+            onRetry={() => loadInitialProfile({ force: true, showSkeleton: true })}
+          />
+        </div>
       </div>
     )
   }
@@ -542,7 +592,7 @@ export function ProfilePage({ onViewProfile }) {
             </article>
           </div>
 
-          <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading charts...</div></div>}>
+          <Suspense fallback={<ChartsSkeleton />}>
             <div className="analytics-charts-grid">
               <article className="tf-card">
                 <div className="tf-card-head">
@@ -807,7 +857,8 @@ export function ProfilePage({ onViewProfile }) {
               className="tf-btn tf-btn--primary"
               disabled={savingProfile}
             >
-              {savingProfile ? 'Saving Changes...' : 'Save Profile'}
+              {savingProfile && <ButtonSpinner />}
+              <span>{savingProfile ? 'Saving Changes...' : 'Save Profile'}</span>
             </button>
           </form>
         </section>
@@ -838,7 +889,8 @@ export function ProfilePage({ onViewProfile }) {
               className="tf-btn tf-btn--primary"
               disabled={searching}
             >
-              {searching ? 'Searching...' : 'Search'}
+              {searching && <ButtonSpinner />}
+              <span>{searching ? 'Searching...' : 'Search'}</span>
             </button>
           </form>
 
@@ -874,18 +926,22 @@ export function ProfilePage({ onViewProfile }) {
                         <button
                           type="button"
                           className="tf-btn tf-btn--primary tf-btn--sm"
+                          disabled={Boolean(busyFriendKey)}
                           onClick={() => handleAcceptRequest(person.pending_request_id)}
                         >
-                          Accept Request
+                          {busyFriendKey === `accept-${person.pending_request_id}` && <ButtonSpinner />}
+                          <span>Accept Request</span>
                         </button>
                       )}
                       {person.relationship === 'none' && (
                         <button
                           type="button"
                           className="tf-btn tf-btn--secondary tf-btn--sm"
+                          disabled={Boolean(busyFriendKey)}
                           onClick={() => handleSendFriendRequest(person.id)}
                         >
-                          Add Friend
+                          {busyFriendKey === `send-${person.id}` && <ButtonSpinner />}
+                          <span>Add Friend</span>
                         </button>
                       )}
                     </div>
@@ -922,16 +978,20 @@ export function ProfilePage({ onViewProfile }) {
                       <button
                         type="button"
                         className="tf-btn tf-btn--primary tf-btn--sm"
+                        disabled={Boolean(busyFriendKey)}
                         onClick={() => handleAcceptRequest(req.id)}
                       >
-                        Accept
+                        {busyFriendKey === `accept-${req.id}` && <ButtonSpinner />}
+                        <span>Accept</span>
                       </button>
                       <button
                         type="button"
                         className="tf-btn tf-btn--secondary tf-btn--sm"
+                        disabled={Boolean(busyFriendKey)}
                         onClick={() => handleRejectRequest(req.id)}
                       >
-                        Reject
+                        {busyFriendKey === `reject-${req.id}` && <ButtonSpinner />}
+                        <span>Reject</span>
                       </button>
                     </div>
                   </li>
@@ -998,11 +1058,13 @@ export function ProfilePage({ onViewProfile }) {
                     <button
                       type="button"
                       className="tf-btn tf-btn--danger tf-btn--sm"
+                      disabled={busyFriendKey === `remove-${item.user.id}`}
                       onClick={() =>
                         handleRemoveFriend(item.user.id, item.user.full_name)
                       }
                     >
-                      Remove
+                      {busyFriendKey === `remove-${item.user.id}` && <ButtonSpinner />}
+                      <span>Remove</span>
                     </button>
                   </li>
                 ))}
@@ -1083,7 +1145,8 @@ export function ProfilePage({ onViewProfile }) {
                   className="tf-btn tf-btn--primary"
                   disabled={savingVisibility}
                 >
-                  {savingVisibility ? 'Saving...' : 'Save Visibility'}
+                  {savingVisibility && <ButtonSpinner />}
+                  <span>{savingVisibility ? 'Saving...' : 'Save Visibility'}</span>
                 </button>
               </div>
             </form>
@@ -1352,7 +1415,8 @@ export function ProfilePage({ onViewProfile }) {
                       (appearance.bg_type === 'image' && !appearance.bg_image_url)
                     }
                   >
-                    {savingAppearance ? 'Saving...' : 'Save Style'}
+                    {savingAppearance && <ButtonSpinner />}
+                    <span>{savingAppearance ? 'Saving...' : 'Save Style'}</span>
                   </button>
                 </div>
               </div>
@@ -1428,7 +1492,8 @@ export function ProfilePage({ onViewProfile }) {
                   className="tf-btn tf-btn--primary"
                   disabled={savingNotifPrefs}
                 >
-                  {savingNotifPrefs ? 'Saving...' : 'Save Preferences'}
+                  {savingNotifPrefs && <ButtonSpinner />}
+                  <span>{savingNotifPrefs ? 'Saving...' : 'Save Preferences'}</span>
                 </button>
               </div>
             </form>

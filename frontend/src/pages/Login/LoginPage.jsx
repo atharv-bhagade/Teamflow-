@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ButtonSpinner } from '../../components/Feedback/Feedback'
 import {
   EyeIcon,
   EyeOffIcon,
@@ -8,6 +9,7 @@ import {
 } from '../../components/Icons'
 import { TeamFlowLogo } from '../../components/TeamFlowLogo'
 import { useAuth } from '../../context/AuthContext'
+import { warmUpBackend } from '../../services/api'
 import '../SignUpPage.css'
 
 const SOCIAL_PROVIDERS = [
@@ -28,6 +30,10 @@ export function LoginPage({ onNavigate }) {
 
   const identifierRef = useRef(null)
   const passwordRef = useRef(null)
+
+  useEffect(() => {
+    warmUpBackend()
+  }, [])
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -163,7 +169,8 @@ export function LoginPage({ onNavigate }) {
             className="signup-submit-btn"
             disabled={submitting}
           >
-            {submitting ? 'Signing In...' : 'Sign In'}
+            {submitting && <ButtonSpinner />}
+            <span>{submitting ? 'Signing In...' : 'Sign In'}</span>
           </button>
         </form>
 

@@ -8,6 +8,7 @@ import {
   updateTeamSuccession,
 } from '../../services/teams'
 import { Avatar } from '../Avatar'
+import { ButtonSpinner } from '../Feedback/Feedback'
 import { NavigationBar } from '../NavigationBar/NavigationBar'
 import { TeamFlowLogo } from '../TeamFlowLogo'
 import './DashboardLayout.css'
@@ -418,7 +419,8 @@ export function DashboardLayout({ activeTab, onSelectTab, children }) {
                 disabled={submittingRec || !activeBackupChoice}
                 onClick={handleAssignBackup}
               >
-                {submittingRec ? 'Saving...' : 'Set Backup Leader'}
+                {submittingRec && <ButtonSpinner />}
+                <span>{submittingRec ? 'Saving...' : 'Set Backup Leader'}</span>
               </button>
             </div>
           </div>

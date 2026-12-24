@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
+import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
+import { ChartsSkeleton, PublicProfileSkeleton } from '../../components/Skeleton/Skeleton'
 import {
   acceptFriendRequest,
   fetchPublicProfile,
@@ -24,13 +26,24 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
   const [profile, setProfile] = useState(null)
   const [range, setRange] = useState('weekly')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState({ type: '', message: '' })
 
   const reloadProfile = useCallback(
-    async (nextRange, { force = false } = {}) => {
-      const data = await fetchPublicProfile(userId, nextRange, { force })
-      setProfile(data)
+    async (nextRange, { force = false, showSkeleton = false } = {}) => {
+      if (showSkeleton) setLoading(true)
+      setLoadError('')
+      try {
+        const data = await fetchPublicProfile(userId, nextRange, { force })
+        setProfile(data)
+      } catch (error) {
+        const msg = error.message || 'Could not load profile.'
+        setLoadError(msg)
+        throw error
+      } finally {
+        if (showSkeleton) setLoading(false)
+      }
     },
     [userId]
   )
@@ -39,11 +52,16 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
     let active = true
     fetchPublicProfile(userId, range)
       .then((data) => {
-        if (active) setProfile(data)
+        if (active) {
+          setProfile(data)
+          setLoadError('')
+        }
       })
       .catch((error) => {
         if (active) {
-          setFeedback({ type: 'error', message: error.message || 'Could not load profile.' })
+          const msg = error.message || 'Could not load profile.'
+          setLoadError(msg)
+          setFeedback({ type: 'error', message: msg })
         }
       })
       .finally(() => {
@@ -79,12 +97,7 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
   }
 
   if (loading) {
-    return (
-      <div className="tf-loading-screen" style={{ minHeight: '50vh', background: 'transparent' }}>
-        <div className="tf-spinner" />
-        <span>Loading user profile...</span>
-      </div>
-    )
+    return <PublicProfileSkeleton />
   }
 
   if (!profile) {
@@ -94,10 +107,11 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
           ← Back
         </button>
         <div className="tf-card">
-          <div className="tf-empty">
-            <strong>Profile unavailable</strong>
-            {feedback.message || 'This user could not be found.'}
-          </div>
+          <ErrorState
+            title="Profile unavailable"
+            message={loadError || feedback.message || 'This user could not be found.'}
+            onRetry={() => reloadProfile(range, { force: true, showSkeleton: true }).catch(() => {})}
+          />
         </div>
       </div>
     )
@@ -169,7 +183,8 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
                   )
                 }
               >
-                Add Friend
+                {busy && <ButtonSpinner />}
+                <span>Add Friend</span>
               </button>
             )}
             {profile.relationship === 'request_sent' && (
@@ -283,7 +298,7 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
       )}
 
       {hasAnyChart && (
-        <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading charts...</div></div>}>
+        <Suspense fallback={<ChartsSkeleton />}>
           <div className="analytics-charts-grid">
             {vis.submission_breakdown && profile.submission_breakdown && (
               <article className="tf-card">

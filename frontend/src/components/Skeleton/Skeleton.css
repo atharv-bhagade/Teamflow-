@@ -1,0 +1,178 @@
+.tf-skel {
+  position: relative;
+  overflow: hidden;
+  background: #e9ecf0;
+  border-radius: 10px;
+}
+
+.tf-skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.6) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: tf-skel-shimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes tf-skel-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.tf-skel--circle {
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tf-skel--pill {
+  border-radius: 999px;
+}
+
+.tf-skel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tf-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tf-skel-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tf-skel-card {
+  background: var(--tf-card-bg, #ffffff);
+  border-radius: 24px;
+  padding: 24px;
+  border: 1.5px solid var(--tf-card-border, rgba(15, 23, 42, 0.055));
+  box-shadow:
+    0 2px 6px -1px rgba(15, 23, 42, 0.04),
+    0 14px 32px -12px rgba(15, 23, 42, 0.08);
+}
+
+.tf-skel-inner {
+  padding: 16px;
+  border-radius: 16px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+.tf-skel-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.tf-skel-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.tf-skel-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tf-skel-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tf-skel-ws-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 20px;
+}
+
+.tf-skel-host-grid {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 20px;
+}
+
+.tf-skel-auth-wrap {
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: #f6f7f9;
+}
+
+.tf-skel-auth-card {
+  width: 100%;
+  max-width: 444px;
+  border-radius: 28px;
+  padding: 40px 38px 36px;
+  background: #ffffff;
+  box-shadow: var(--tf-card-shadow);
+}
+
+.tf-skel-chat-bubble {
+  max-width: 72%;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.tf-skel-chat-bubble--mine {
+  margin-left: auto;
+  background: #fff7ed;
+}
+
+@media (max-width: 1024px) {
+  .tf-skel-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .tf-skel-grid-2,
+  .tf-skel-ws-grid,
+  .tf-skel-host-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tf-skel-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .tf-skel-grid-3,
+  .tf-skel-grid-4 {
+    grid-template-columns: 1fr;
+  }
+
+  .tf-skel-card {
+    padding: 18px;
+    border-radius: 20px;
+  }
+
+  .tf-skel-auth-card {
+    padding: 32px 24px 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tf-skel::after {
+    animation: none;
+  }
+}

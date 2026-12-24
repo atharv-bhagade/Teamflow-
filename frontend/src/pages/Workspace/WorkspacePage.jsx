@@ -1,5 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
+import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
+import {
+  BlogTabSkeleton,
+  ContributionsTabSkeleton,
+  TasksTabSkeleton,
+  WorkspaceBodySkeleton,
+  WorkspacePageSkeleton,
+} from '../../components/Skeleton/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
 import { fetchMyTeams, fetchTeamDetail, recoverTeamLeadership } from '../../services/teams'
@@ -67,6 +75,11 @@ export function WorkspacePage({
 
   const [loadingTeams, setLoadingTeams] = useState(true)
   const [loadingWorkspace, setLoadingWorkspace] = useState(false)
+  const [teamsError, setTeamsError] = useState('')
+  const [workspaceError, setWorkspaceError] = useState('')
+  const [refreshingChat, setRefreshingChat] = useState(false)
+  const [recovering, setRecovering] = useState(false)
+  const [busySubId, setBusySubId] = useState(null)
   const [feedback, setFeedback] = useState({ type: '', message: '' })
   const [activeSubTab, setActiveSubTab] = useState('overview') // overview | tasks | contributions | blog
 
@@ -105,6 +118,27 @@ export function WorkspacePage({
     selectedTeamIdRef.current = selectedTeamId
   }, [selectedTeamId])
 
+  const loadTeamsList = useCallback(
+    async ({ force = false, showSkeleton = false } = {}) => {
+      if (showSkeleton) setLoadingTeams(true)
+      setTeamsError('')
+      try {
+        const list = await fetchMyTeams({ force })
+        setTeams(list)
+        if (!selectedTeamIdRef.current && list.length > 0) {
+          onSelectTeamId(list[0].id)
+        }
+      } catch (error) {
+        const msg = error.message || 'Could not load teams.'
+        setTeamsError(msg)
+        setFeedback({ type: 'error', message: msg })
+      } finally {
+        setLoadingTeams(false)
+      }
+    },
+    [onSelectTeamId]
+  )
+
   // Fetch team list once on mount (reuses shared cache; never re-fetches on team switch)
   useEffect(() => {
     let active = true
@@ -112,13 +146,15 @@ export function WorkspacePage({
       .then((list) => {
         if (!active) return
         setTeams(list)
+        setTeamsError('')
         if (!selectedTeamIdRef.current && list.length > 0) {
           onSelectTeamId(list[0].id)
         }
       })
       .catch((error) => {
         if (active) {
-          setFeedback({ type: 'error', message: error.message || 'Could not load teams.' })
+          const msg = error.message || 'Could not load teams.'
+          setTeamsError(msg)
         }
       })
       .finally(() => {
@@ -134,7 +170,10 @@ export function WorkspacePage({
       setTeamDetail(null)
       return
     }
-    if (!silent) setLoadingWorkspace(true)
+    if (!silent) {
+      setLoadingWorkspace(true)
+      setWorkspaceError('')
+    }
     try {
       const [detail, subs, msgs, acts] = await Promise.all([
         fetchTeamDetail(teamId),
@@ -146,12 +185,12 @@ export function WorkspacePage({
       setSubmissions(subs)
       setMessages(msgs)
       setActivity(acts)
+      setWorkspaceError('')
     } catch (error) {
       if (!silent) {
-        setFeedback({
-          type: 'error',
-          message: error.message || 'Could not load team workspace.',
-        })
+        const msg = error.message || 'Could not load team workspace.'
+        setWorkspaceError(msg)
+        setFeedback({ type: 'error', message: msg })
       }
     } finally {
       if (!silent) setLoadingWorkspace(false)
@@ -174,13 +213,12 @@ export function WorkspacePage({
         setSubmissions(subs)
         setMessages(msgs)
         setActivity(acts)
+        setWorkspaceError('')
       })
       .catch((error) => {
         if (active) {
-          setFeedback({
-            type: 'error',
-            message: error.message || 'Could not load team workspace.',
-          })
+          const msg = error.message || 'Could not load team workspace.'
+          setWorkspaceError(msg)
         }
       })
       .finally(() => {
@@ -326,6 +364,7 @@ export function WorkspacePage({
 
   const handleStatusChange = async (submissionId, nextStatus) => {
     if (!activeTeamId) return
+    setBusySubId(submissionId)
     try {
       await updateSubmissionStatus(activeTeamId, submissionId, {
         status: nextStatus,
@@ -337,6 +376,8 @@ export function WorkspacePage({
       await loadWorkspaceData(activeTeamId, { silent: true })
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setBusySubId(null)
     }
   }
 
@@ -438,22 +479,52 @@ export function WorkspacePage({
       `Execute authorized leadership recovery for "${teamDetail.name}" and become the new team leader?`
     )
     if (!confirmed) return
+    setRecovering(true)
     try {
       await recoverTeamLeadership(teamDetail.id, user?.id)
       setFeedback({ type: 'success', message: 'Leadership recovered successfully.' })
       await loadWorkspaceData(teamDetail.id, { silent: true })
     } catch (error) {
       setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setRecovering(false)
+    }
+  }
+
+  const handleManualRefreshChat = async () => {
+    if (!activeTeamId) return
+    setRefreshingChat(true)
+    try {
+      await loadWorkspaceData(activeTeamId, { silent: true })
+    } finally {
+      setRefreshingChat(false)
     }
   }
 
   const pinnedMessages = messages.filter((m) => m.is_pinned && !m.is_unsent)
 
   if (loadingTeams) {
+    return <WorkspacePageSkeleton />
+  }
+
+  if (teamsError && teams.length === 0) {
     return (
-      <div className="tf-loading-screen" style={{ minHeight: '50vh', background: 'transparent' }}>
-        <div className="tf-spinner" />
-        <span>Loading workspace...</span>
+      <div className="workspace-page">
+        <div className="tf-page-head">
+          <div>
+            <h1 className="tf-page-title">Team Workspace</h1>
+            <p className="tf-page-subtitle">
+              Collaborate on work submissions, chat with teammates, and track team activity.
+            </p>
+          </div>
+        </div>
+        <div className="tf-card">
+          <ErrorState
+            title="Could not load workspace"
+            message={teamsError}
+            onRetry={() => loadTeamsList({ force: true, showSkeleton: true })}
+          />
+        </div>
       </div>
     )
   }
@@ -526,11 +597,17 @@ export function WorkspacePage({
         </div>
       )}
 
-      {loadingWorkspace || !teamDetail || teamDetail.id !== activeTeamId ? (
-        <div className="tf-loading-screen" style={{ minHeight: '35vh', background: 'transparent' }}>
-          <div className="tf-spinner" />
-          <span>Opening team workspace...</span>
+      {workspaceError && (!teamDetail || teamDetail.id !== activeTeamId) ? (
+        <div className="tf-card">
+          <ErrorState
+            title="Could not open team workspace"
+            message={workspaceError}
+            onRetry={() => loadWorkspaceData(activeTeamId)}
+            retrying={loadingWorkspace}
+          />
         </div>
+      ) : loadingWorkspace || !teamDetail || teamDetail.id !== activeTeamId ? (
+        <WorkspaceBodySkeleton />
       ) : (
         <>
           {/* A. Team Information Banner */}
@@ -576,9 +653,11 @@ export function WorkspacePage({
                   <button
                     type="button"
                     className="tf-btn tf-btn--primary tf-btn--sm"
+                    disabled={recovering}
                     onClick={handleRecoverLeadership}
                   >
-                    Recover Leadership
+                    {recovering && <ButtonSpinner />}
+                    <span>{recovering ? 'Recovering...' : 'Recover Leadership'}</span>
                   </button>
                 )}
               </div>
@@ -639,7 +718,7 @@ export function WorkspacePage({
           </nav>
 
           {activeSubTab === 'tasks' && (
-            <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading tasks...</div></div>}>
+            <Suspense fallback={<TasksTabSkeleton />}>
               <TasksTab
                 key={`tasks-${teamDetail.id}`}
                 teamDetail={teamDetail}
@@ -650,7 +729,7 @@ export function WorkspacePage({
           )}
 
           {activeSubTab === 'contributions' && (
-            <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading contributions...</div></div>}>
+            <Suspense fallback={<ContributionsTabSkeleton />}>
               <ContributionsTab
                 key={`contrib-${teamDetail.id}`}
                 teamDetail={teamDetail}
@@ -661,7 +740,7 @@ export function WorkspacePage({
           )}
 
           {activeSubTab === 'blog' && (
-            <Suspense fallback={<div className="tf-card"><div className="tf-empty">Loading team blog...</div></div>}>
+            <Suspense fallback={<BlogTabSkeleton />}>
               <BlogTab
                 key={`blog-${teamDetail.id}`}
                 teamDetail={teamDetail}
@@ -741,7 +820,8 @@ export function WorkspacePage({
                     className="tf-btn tf-btn--primary"
                     disabled={submittingWork}
                   >
-                    {submittingWork ? 'Submitting...' : 'Submit Work'}
+                    {submittingWork && <ButtonSpinner />}
+                    <span>{submittingWork ? 'Submitting...' : 'Submit Work'}</span>
                   </button>
                 </div>
               </form>
@@ -853,6 +933,7 @@ export function WorkspacePage({
                             <button
                               key={st}
                               type="button"
+                              disabled={busySubId === sub.id}
                               className={`status-chip ${
                                 sub.status === st ? 'status-chip--active' : ''
                               }`}
@@ -881,9 +962,11 @@ export function WorkspacePage({
                 <button
                   type="button"
                   className="tf-btn tf-btn--secondary tf-btn--sm"
-                  onClick={() => loadWorkspaceData(activeTeamId, { silent: true })}
+                  disabled={refreshingChat}
+                  onClick={handleManualRefreshChat}
                 >
-                  Refresh
+                  {refreshingChat && <ButtonSpinner />}
+                  <span>{refreshingChat ? 'Refreshing...' : 'Refresh'}</span>
                 </button>
               </div>
 
@@ -1118,7 +1201,8 @@ export function WorkspacePage({
                   className="tf-btn tf-btn--primary"
                   disabled={sendingMsg || !messageText.trim()}
                 >
-                  Send
+                  {sendingMsg && <ButtonSpinner />}
+                  <span>{sendingMsg ? 'Sending...' : 'Send'}</span>
                 </button>
               </form>
             </section>

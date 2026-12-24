@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Avatar } from '../Avatar'
+import { ButtonSpinner, ErrorState } from '../Feedback/Feedback'
+import { TasksTabSkeleton } from '../Skeleton/Skeleton'
 import {
   approveTaskTransfer,
   claimFreeTask,
@@ -51,6 +53,7 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
   const [tasks, setTasks] = useState([])
   const [transfers, setTransfers] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [filterMode, setFilterMode] = useState('all') // all | self | assigned | free | mine
   const [busyId, setBusyId] = useState(null)
   const [recentlyCompletedId, setRecentlyCompletedId] = useState(null)
@@ -73,13 +76,23 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
   const [transferProgress, setTransferProgress] = useState('')
   const [submittingTransfer, setSubmittingTransfer] = useState(false)
 
-  const loadData = useCallback(async () => {
-    const [taskList, transferList] = await Promise.all([
-      fetchTeamTasks(teamId),
-      fetchTaskTransfers(teamId),
-    ])
-    setTasks(taskList)
-    setTransfers(transferList)
+  const loadData = useCallback(async ({ showSkeleton = false } = {}) => {
+    if (showSkeleton) setLoading(true)
+    setLoadError('')
+    try {
+      const [taskList, transferList] = await Promise.all([
+        fetchTeamTasks(teamId),
+        fetchTaskTransfers(teamId),
+      ])
+      setTasks(taskList)
+      setTransfers(transferList)
+    } catch (error) {
+      const msg = error.message || 'Could not load tasks.'
+      setLoadError(msg)
+      throw error
+    } finally {
+      if (showSkeleton) setLoading(false)
+    }
   }, [teamId])
 
   useEffect(() => {
@@ -89,9 +102,14 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
         if (!active) return
         setTasks(taskList)
         setTransfers(transferList)
+        setLoadError('')
       })
       .catch((error) => {
-        if (active) onFeedback('error', error.message || 'Could not load tasks.')
+        if (active) {
+          const msg = error.message || 'Could not load tasks.'
+          setLoadError(msg)
+          onFeedback('error', msg)
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -310,9 +328,17 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
   }
 
   if (loading) {
+    return <TasksTabSkeleton />
+  }
+
+  if (loadError && tasks.length === 0 && transfers.length === 0) {
     return (
       <div className="tf-card">
-        <div className="tf-empty">Loading team tasks...</div>
+        <ErrorState
+          title="Could not load tasks"
+          message={loadError}
+          onRetry={() => loadData({ showSkeleton: true }).catch(() => {})}
+        />
       </div>
     )
   }
@@ -367,7 +393,8 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
                       disabled={busyId === `tr-${req.id}`}
                       onClick={() => handleReviewTransfer(req, true)}
                     >
-                      Approve
+                      {busyId === `tr-${req.id}` && <ButtonSpinner />}
+                      <span>Approve</span>
                     </button>
                     <button
                       type="button"
@@ -578,7 +605,8 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
                         disabled={busyId === task.id}
                         onClick={() => handleClaim(task)}
                       >
-                        {busyId === task.id ? 'Claiming...' : 'Claim Task'}
+                        {busyId === task.id && <ButtonSpinner />}
+                        <span>{busyId === task.id ? 'Claiming...' : 'Claim Task'}</span>
                       </button>
                     )}
 
@@ -793,7 +821,8 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
                   className="tf-btn tf-btn--primary"
                   disabled={savingTask}
                 >
-                  {savingTask ? 'Saving...' : editingTask ? 'Save Changes' : 'Create Task'}
+                  {savingTask && <ButtonSpinner />}
+                  <span>{savingTask ? 'Saving...' : editingTask ? 'Save Changes' : 'Create Task'}</span>
                 </button>
               </div>
             </form>
@@ -888,7 +917,8 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
                   className="tf-btn tf-btn--primary"
                   disabled={submittingTransfer || !transferToId}
                 >
-                  {submittingTransfer ? 'Submitting...' : 'Pause & Request Transfer'}
+                  {submittingTransfer && <ButtonSpinner />}
+                  <span>{submittingTransfer ? 'Submitting...' : 'Pause & Request Transfer'}</span>
                 </button>
               </div>
             </form>

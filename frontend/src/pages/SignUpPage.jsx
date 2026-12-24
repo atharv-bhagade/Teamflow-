@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ButtonSpinner } from '../components/Feedback/Feedback'
 import {
   EyeIcon,
   EyeOffIcon,
@@ -8,6 +9,7 @@ import {
 } from '../components/Icons'
 import { TeamFlowLogo } from '../components/TeamFlowLogo'
 import { useAuth } from '../context/AuthContext'
+import { warmUpBackend } from '../services/api'
 import { validateField, validateSignUpForm } from '../utils/validation'
 import './SignUpPage.css'
 
@@ -37,6 +39,10 @@ export function SignUpPage({ onNavigate }) {
   const [placeholderNotice, setPlaceholderNotice] = useState('')
 
   const fieldRefs = useRef({})
+
+  useEffect(() => {
+    warmUpBackend()
+  }, [])
 
   const handleChange = (event) => {
     const { name, value } = event.target
@@ -322,7 +328,8 @@ export function SignUpPage({ onNavigate }) {
             className="signup-submit-btn"
             disabled={submitting}
           >
-            {submitting ? 'Creating Account...' : 'Create Account'}
+            {submitting && <ButtonSpinner />}
+            <span>{submitting ? 'Creating Account...' : 'Create Account'}</span>
           </button>
         </form>
 
