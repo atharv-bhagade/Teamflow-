@@ -551,4 +551,27 @@
   .transfer-row {
     flex-direction: column;
   }
+
+  .invite-item,
+  .transfer-history-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .invite-item-actions,
+  .host-code-actions,
+  .member-manage-controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .member-manage-user,
+  .invite-item-info {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .my-team-card-foot {
+    flex-wrap: wrap;
+  }
 }

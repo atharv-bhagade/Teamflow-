@@ -48,6 +48,7 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  overflow-x: clip;
   background-color: var(--tf-bg);
   color: var(--tf-text-primary);
   font-family: var(--tf-font-sans);

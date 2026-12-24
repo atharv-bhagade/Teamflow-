@@ -758,4 +758,30 @@
   .team-breakdown-grid {
     grid-template-columns: 1fr;
   }
+
+  .analytics-donut-wrap {
+    justify-content: center;
+  }
+
+  .profile-avatar-row,
+  .public-profile-identity {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .visibility-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .visibility-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .visibility-modal {
+    padding: 20px 18px;
+    border-radius: 20px;
+  }
 }

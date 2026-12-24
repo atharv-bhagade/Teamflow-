@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
-import { ServerWakeBanner } from './components/Feedback/Feedback'
+import { ServerWakeBanner, UpdateAvailableBanner } from './components/Feedback/Feedback'
 import {
   AuthPageSkeleton,
   ProfilePageSkeleton,
@@ -212,6 +212,7 @@ function App() {
   return (
     <AuthProvider>
       <ServerWakeBanner />
+      <UpdateAvailableBanner />
       <AppRouter />
     </AuthProvider>
   )

@@ -29,6 +29,39 @@ export function ServerWakeBanner() {
   )
 }
 
+export function UpdateAvailableBanner() {
+  const [waitingWorker, setWaitingWorker] = useState(null)
+
+  useEffect(() => {
+    const onSwUpdate = (event) => {
+      if (event?.detail?.worker) {
+        setWaitingWorker(event.detail.worker)
+      }
+    }
+    window.addEventListener('teamflow:sw-update', onSwUpdate)
+    return () => window.removeEventListener('teamflow:sw-update', onSwUpdate)
+  }, [])
+
+  if (!waitingWorker) return null
+
+  const handleRefresh = () => {
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' })
+  }
+
+  return (
+    <div className="tf-update-banner" role="status" aria-live="polite">
+      <span>A new version of TeamFlow is available.</span>
+      <button
+        type="button"
+        className="tf-btn tf-btn--primary tf-btn--sm"
+        onClick={handleRefresh}
+      >
+        Refresh
+      </button>
+    </div>
+  )
+}
+
 export function ErrorState({
   title = 'Something went wrong',
   message = 'We could not load this section right now. Please try again.',
