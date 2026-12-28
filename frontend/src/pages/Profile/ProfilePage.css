@@ -437,36 +437,6 @@
   }
 }
 
-.visibility-modal-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.visibility-modal-close {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  border: none;
-  background: #f4f5f7;
-  color: var(--tf-text-secondary);
-  font-size: 20px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.visibility-modal-close:hover {
-  background: #eaecef;
-  color: var(--tf-text-primary);
-}
-
 .visibility-modal-form {
   display: flex;
   flex-direction: column;

@@ -571,7 +571,7 @@ export function ProfilePage({ onViewProfile }) {
 
             <article className="tf-card kpi-card">
               <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--green">âœ“</span>
+                <span className="kpi-icon kpi-icon--green">✓</span>
                 <span className="kpi-label">Completed Work</span>
               </div>
               <strong className="kpi-value">{analytics.completed_submissions}</strong>
@@ -582,12 +582,12 @@ export function ProfilePage({ onViewProfile }) {
 
             <article className="tf-card kpi-card">
               <div className="kpi-top">
-                <span className="kpi-icon kpi-icon--amber">â³</span>
+                <span className="kpi-icon kpi-icon--amber">⏳</span>
                 <span className="kpi-label">Pending Review</span>
               </div>
               <strong className="kpi-value">{analytics.pending_submissions}</strong>
               <span className="kpi-foot">
-                {analytics.reviewed_submissions} reviewed Â· {analytics.total_friends} friends
+                {analytics.reviewed_submissions} reviewed · {analytics.total_friends} friends
               </span>
             </article>
           </div>
@@ -1051,7 +1051,7 @@ export function ProfilePage({ onViewProfile }) {
                         <strong>{item.user.full_name}</strong>
                         <span>
                           @{item.user.username}
-                          {item.user.job_title ? ` Â· ${item.user.job_title}` : ''}
+                          {item.user.job_title ? ` · ${item.user.job_title}` : ''}
                         </span>
                       </div>
                     </button>
@@ -1103,7 +1103,7 @@ export function ProfilePage({ onViewProfile }) {
                 aria-label="Close visibility settings"
                 onClick={() => setVisibilityModalOpen(false)}
               >
-                Ã—
+                ×
               </button>
             </div>
 
@@ -1183,7 +1183,7 @@ export function ProfilePage({ onViewProfile }) {
                 aria-label="Close appearance settings"
                 onClick={() => setAppearanceModalOpen(false)}
               >
-                Ã—
+                ×
               </button>
             </div>
 
@@ -1382,7 +1382,7 @@ export function ProfilePage({ onViewProfile }) {
                             }))
                           }
                         >
-                          {!hex && 'âˆ…'}
+                          {!hex && '∅'}
                         </button>
                       ))}
                     </div>
@@ -1454,7 +1454,7 @@ export function ProfilePage({ onViewProfile }) {
                 aria-label="Close notification preferences"
                 onClick={() => setNotifModalOpen(false)}
               >
-                Ã—
+                ×
               </button>
             </div>
 
