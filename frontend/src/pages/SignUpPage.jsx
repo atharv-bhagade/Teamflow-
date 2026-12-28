@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AuthBackdrop } from '../components/AuthBackdrop'
 import { ButtonSpinner } from '../components/Feedback/Feedback'
 import { EyeIcon, EyeOffIcon } from '../components/Icons'
 import { TeamFlowLogo } from '../components/TeamFlowLogo'
@@ -113,6 +114,7 @@ export function SignUpPage({ onNavigate }) {
 
   return (
     <main className="signup-page">
+      <AuthBackdrop />
       <section className="signup-card" aria-labelledby="signup-heading">
         <header className="signup-header">
           <TeamFlowLogo />

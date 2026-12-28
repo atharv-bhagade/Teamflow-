@@ -17,53 +17,6 @@
   }
 }
 
-/* Global "Waking up the server" banner */
-.tf-wake-banner {
-  position: fixed;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 90;
-  max-width: min(520px, calc(100vw - 24px));
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  border-radius: 999px;
-  background: rgba(255, 247, 237, 0.97);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid #fed7aa;
-  box-shadow:
-    0 4px 14px -4px rgba(15, 23, 42, 0.14),
-    0 12px 30px -10px rgba(249, 115, 22, 0.25);
-  color: #9a3412;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.tf-wake-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #f97316;
-  flex-shrink: 0;
-  animation: tf-wake-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes tf-wake-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(1.35);
-    opacity: 0.45;
-  }
-}
-
 /* PWA update banner */
 .tf-update-banner {
   position: fixed;
@@ -127,8 +80,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tf-btn-spinner,
-  .tf-wake-dot {
+  .tf-btn-spinner {
     animation: none;
   }
 }
