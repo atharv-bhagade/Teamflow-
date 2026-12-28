@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Avatar } from '../Avatar'
 import { ButtonSpinner, ErrorState } from '../Feedback/Feedback'
-import { ContributionsTabSkeleton } from '../Skeleton/Skeleton'
+import { ContributionsTabSkeleton, useDelayedLoading } from '../Skeleton/Skeleton'
+import { getSnapshot, setSnapshot } from '../../services/cache'
 import { updateTeam } from '../../services/teams'
 import { fetchTeamContributions } from '../../services/workspace'
 
@@ -29,28 +30,32 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
   const teamId = teamDetail.id
   const isOwner = teamDetail.my_role === 'owner'
 
-  const [data, setData] = useState(null)
+  const snapKey = `contrib:${teamId}`
+  const initialSnap = getSnapshot(snapKey)
+  const [data, setData] = useState(() => initialSnap || null)
   const [selectedUserId, setSelectedUserId] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !initialSnap)
   const [loadError, setLoadError] = useState('')
   const [toggling, setToggling] = useState(false)
+  const showSkeleton = useDelayedLoading(loading)
 
   const loadContributions = useCallback(
-    async (userIdFilter = null, { showSkeleton = false } = {}) => {
-      if (showSkeleton) setLoading(true)
+    async (userIdFilter = null, { showSkeleton: showSkel = false } = {}) => {
+      if (showSkel) setLoading(true)
       setLoadError('')
       try {
         const res = await fetchTeamContributions(teamId, { userId: userIdFilter })
         setData(res)
+        if (!userIdFilter) setSnapshot(snapKey, res)
       } catch (error) {
         const msg = error.message || 'Could not load contributions.'
         setLoadError(msg)
         throw error
       } finally {
-        if (showSkeleton) setLoading(false)
+        if (showSkel) setLoading(false)
       }
     },
-    [teamId]
+    [teamId, snapKey]
   )
 
   useEffect(() => {
@@ -59,6 +64,7 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
       .then((res) => {
         if (active) {
           setData(res)
+          if (!selectedUserId) setSnapshot(snapKey, res)
           setLoadError('')
         }
       })
@@ -75,7 +81,7 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
     return () => {
       active = false
     }
-  }, [teamId, selectedUserId, onFeedback])
+  }, [teamId, selectedUserId, snapKey, onFeedback])
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -108,7 +114,7 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
   }
 
   if (loading) {
-    return <ContributionsTabSkeleton />
+    return showSkeleton ? <ContributionsTabSkeleton /> : null
   }
 
   if (loadError && !data) {
@@ -124,7 +130,7 @@ export function ContributionsTab({ teamDetail, onFeedback, onTeamUpdated }) {
   }
 
   if (!data) {
-    return <ContributionsTabSkeleton />
+    return showSkeleton ? <ContributionsTabSkeleton /> : null
   }
 
   return (

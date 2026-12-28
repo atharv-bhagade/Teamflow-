@@ -1,5 +1,12 @@
 import { apiRequest } from './api'
-import { cachedGet, dedupInFlight, invalidateCache } from './cache'
+import { cachedGet, clearAllCache, dedupInFlight, invalidateCache } from './cache'
+
+export async function deleteMyAccount() {
+  await apiRequest('/api/users/me', {
+    method: 'DELETE',
+  })
+  clearAllCache()
+}
 
 export async function updateMyProfile({ fullName, username, bio, jobTitle }) {
   const res = await apiRequest('/api/users/me', {

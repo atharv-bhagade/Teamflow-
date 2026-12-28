@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { UpdateAvailableBanner } from './components/Feedback/Feedback'
 import {
   AuthPageSkeleton,
+  DelayedFallback,
   ProfilePageSkeleton,
   PublicProfileSkeleton,
   TeamsPageSkeleton,
@@ -149,7 +150,7 @@ function AppRouter() {
 
   if (!isAuthenticated) {
     return (
-      <Suspense fallback={<AuthPageSkeleton />}>
+      <Suspense fallback={<DelayedFallback><AuthPageSkeleton /></DelayedFallback>}>
         {pathname === '/login' ? (
           <LoginPage onNavigate={navigate} />
         ) : (
@@ -172,9 +173,9 @@ function AppRouter() {
   )
 
   return (
-    <Suspense fallback={<RouteFallback label="Loading TeamFlow..." />}>
+    <Suspense fallback={<DelayedFallback><RouteFallback label="Loading TeamFlow..." /></DelayedFallback>}>
       <DashboardLayout activeTab={activeTab} onSelectTab={handleSelectTab}>
-        <Suspense fallback={pageSkeleton}>
+        <Suspense fallback={<DelayedFallback>{pageSkeleton}</DelayedFallback>}>
           {viewingUserId ? (
             <PublicProfileView
               userId={viewingUserId}

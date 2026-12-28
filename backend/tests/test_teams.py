@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
-from app.models import Team
+from app.models import Team, User
 from app.repo.team_repo import evaluate_team_succession
 from tests.conftest import register_and_get_headers
 
@@ -367,5 +368,129 @@ def test_team_feature_settings_owner_vs_manager_permissions(client):
     assert body["contributions_public"] is True
     assert body["allow_member_self_tasks"] is False
     assert body["allow_member_blogs"] is True
+
+
+def test_member_and_manager_can_leave_team_but_owner_cannot(client):
+    owner, owner_h = register_and_get_headers(
+        client, full_name="Leave Owner", username="lowner", email="lowner@tf.dev"
+    )
+    mgr, mgr_h = register_and_get_headers(
+        client, full_name="Leave Manager", username="lmgr", email="lmgr@tf.dev"
+    )
+    mem, mem_h = register_and_get_headers(
+        client, full_name="Leave Member", username="lmem", email="lmem@tf.dev"
+    )
+
+    team = client.post(
+        "/api/teams", json={"name": "Leave Test Team", "description": "Leave flow"}, headers=owner_h
+    ).json()
+    tid = team["id"]
+    client.post("/api/teams/join", json={"invite_code": team["invite_code"]}, headers=mgr_h)
+    client.post("/api/teams/join", json={"invite_code": team["invite_code"]}, headers=mem_h)
+    client.patch(f"/api/teams/{tid}/members/{mgr['id']}", json={"role": "manager"}, headers=owner_h)
+
+    # Owner cannot leave directly
+    assert client.post(f"/api/teams/{tid}/leave", headers=owner_h).status_code == 400
+
+    # Regular member leaves cleanly
+    assert client.post(f"/api/teams/{tid}/leave", headers=mem_h).status_code == 204
+    assert client.get(f"/api/teams/{tid}", headers=mem_h).status_code == 403
+
+    # Manager leaves cleanly
+    assert client.post(f"/api/teams/{tid}/leave", headers=mgr_h).status_code == 204
+    assert client.get(f"/api/teams/{tid}", headers=mgr_h).status_code == 403
+
+    # Owner still has team with 1 member and can delete it
+    detail = client.get(f"/api/teams/{tid}", headers=owner_h).json()
+    assert detail["member_count"] == 1
+    assert client.delete(f"/api/teams/{tid}", headers=owner_h).status_code == 204
+
+
+def test_delete_user_cleans_cloudinary_transfers_leadership_and_preserves_tasks(client, db_session):
+    owner, owner_h = register_and_get_headers(
+        client, full_name="Del Owner", username="delowner", email="delowner@tf.dev"
+    )
+    mgr, mgr_h = register_and_get_headers(
+        client, full_name="Del Manager", username="delmgr", email="delmgr@tf.dev"
+    )
+    mem, mem_h = register_and_get_headers(
+        client, full_name="Del Member", username="delmem", email="delmem@tf.dev"
+    )
+
+    # Owner creates a shared team + a solo team
+    shared = client.post(
+        "/api/teams", json={"name": "Shared Crew", "description": "Must transfer"}, headers=owner_h
+    ).json()
+    solo = client.post(
+        "/api/teams", json={"name": "Solo Space", "description": "Deleted with user"}, headers=owner_h
+    ).json()
+
+    client.post("/api/teams/join", json={"invite_code": shared["invite_code"]}, headers=mgr_h)
+    client.post("/api/teams/join", json={"invite_code": shared["invite_code"]}, headers=mem_h)
+    client.patch(
+        f"/api/teams/{shared['id']}/members/{mgr['id']}",
+        json={"role": "manager"},
+        headers=owner_h,
+    )
+
+    # Owner creates & completes a task in Shared Crew before deleting account
+    task = client.post(
+        f"/api/teams/{shared['id']}/tasks",
+        json={
+            "task_type": "self",
+            "title": "Critical Architecture Doc",
+            "description": "Detailed design notes by original owner",
+        },
+        headers=owner_h,
+    ).json()
+    client.patch(
+        f"/api/teams/{shared['id']}/tasks/{task['id']}",
+        json={"status": "completed"},
+        headers=owner_h,
+    )
+
+    # Simulate Cloudinary pfp & background public_ids on owner
+    owner_row = db_session.get(User, owner["id"])
+    owner_row.avatar_url = "https://res.cloudinary.com/demo/image/upload/v1/teamflow/avatars/pfp1.png"
+    owner_row.avatar_public_id = "teamflow/avatars/pfp1"
+    owner_row.appearance_settings = {
+        "bg_type": "image",
+        "bg_color": "#f6f7f9",
+        "bg_image_url": "https://res.cloudinary.com/demo/image/upload/v1/teamflow/backgrounds/bg1.png",
+        "bg_image_public_id": "teamflow/backgrounds/bg1",
+        "card_opacity": 1.0,
+        "card_border_color": "",
+    }
+    db_session.commit()
+
+    deleted_pids = []
+    with patch("app.repo.team_repo.delete_image_asset", side_effect=lambda pid: deleted_pids.append(pid) or True):
+        res = client.delete("/api/users/me", headers=owner_h)
+    assert res.status_code == 204
+
+    # 1. Cloudinary avatar & background were both deleted
+    assert "teamflow/avatars/pfp1" in deleted_pids
+    assert "teamflow/backgrounds/bg1" in deleted_pids
+
+    # 2. Deleted user token is no longer valid
+    assert client.get("/api/auth/me", headers=owner_h).status_code == 401
+
+    # 3. Shared team transferred leadership to manager & solo team was removed
+    assert db_session.get(Team, solo["id"]) is None
+    detail = client.get(f"/api/teams/{shared['id']}", headers=mgr_h).json()
+    assert detail["owner_id"] == mgr["id"]
+    assert detail["my_role"] == "owner"
+    assert detail["member_count"] == 2
+
+    # 4. Task details done by the deleted user stayed preserved in the team section
+    tasks = client.get(f"/api/teams/{shared['id']}/tasks", headers=mgr_h).json()
+    assert len(tasks) == 1
+    assert tasks[0]["title"] == "Critical Architecture Doc"
+    assert tasks[0]["description"] == "Detailed design notes by original owner"
+    assert tasks[0]["status"] == "completed"
+    assert tasks[0]["assignee"] is None
+
+    # 5. New group leader can delete the team cleanly
+    assert client.delete(f"/api/teams/{shared['id']}", headers=mgr_h).status_code == 204
 
 

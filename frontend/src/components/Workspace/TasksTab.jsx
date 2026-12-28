@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Avatar } from '../Avatar'
 import { ButtonSpinner, ErrorState } from '../Feedback/Feedback'
-import { TasksTabSkeleton } from '../Skeleton/Skeleton'
+import { TasksTabSkeleton, useDelayedLoading } from '../Skeleton/Skeleton'
+import { getSnapshot, setSnapshot } from '../../services/cache'
 import {
   approveTaskTransfer,
   claimFreeTask,
@@ -50,10 +51,13 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
     teamDetail.my_role === 'owner' || teamDetail.my_role === 'manager'
   const canCreateSelf = isLeaderOrMgr || Boolean(teamDetail.allow_member_self_tasks)
 
-  const [tasks, setTasks] = useState([])
-  const [transfers, setTransfers] = useState([])
-  const [loading, setLoading] = useState(true)
+  const snapKey = `tasks:${teamId}`
+  const initialSnap = getSnapshot(snapKey)
+  const [tasks, setTasks] = useState(() => initialSnap?.tasks || [])
+  const [transfers, setTransfers] = useState(() => initialSnap?.transfers || [])
+  const [loading, setLoading] = useState(() => !initialSnap)
   const [loadError, setLoadError] = useState('')
+  const showSkeleton = useDelayedLoading(loading)
   const [filterMode, setFilterMode] = useState('all') // all | self | assigned | free | mine
   const [busyId, setBusyId] = useState(null)
   const [recentlyCompletedId, setRecentlyCompletedId] = useState(null)
@@ -86,6 +90,7 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
       ])
       setTasks(taskList)
       setTransfers(transferList)
+      setSnapshot(snapKey, { tasks: taskList, transfers: transferList })
     } catch (error) {
       const msg = error.message || 'Could not load tasks.'
       setLoadError(msg)
@@ -93,7 +98,7 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
     } finally {
       if (showSkeleton) setLoading(false)
     }
-  }, [teamId])
+  }, [teamId, snapKey])
 
   useEffect(() => {
     let active = true
@@ -102,6 +107,7 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
         if (!active) return
         setTasks(taskList)
         setTransfers(transferList)
+        setSnapshot(snapKey, { tasks: taskList, transfers: transferList })
         setLoadError('')
       })
       .catch((error) => {
@@ -117,7 +123,7 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
     return () => {
       active = false
     }
-  }, [teamId, onFeedback])
+  }, [teamId, snapKey, onFeedback])
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -328,7 +334,7 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
   }
 
   if (loading) {
-    return <TasksTabSkeleton />
+    return showSkeleton ? <TasksTabSkeleton /> : null
   }
 
   if (loadError && tasks.length === 0 && transfers.length === 0) {
@@ -465,7 +471,8 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
           <div className="tasks-grid">
             {filteredTasks.map((task) => {
               const isMine = task.assignee?.id === currentUser?.id
-              const isUnclaimedFree = task.task_type === 'free' && !task.assignee
+              const isUnclaimedFree =
+                task.task_type === 'free' && !task.assignee && task.status !== 'completed'
               const isOwnUncompletedSelf =
                 task.task_type === 'self' &&
                 task.created_by?.id === currentUser?.id &&
@@ -562,8 +569,12 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
                         />
                         <span>{task.assignee.full_name}</span>
                       </span>
-                    ) : (
+                    ) : isUnclaimedFree ? (
                       <span className="task-unclaimed-tag">Unclaimed Free Task</span>
+                    ) : (
+                      <span className="task-assignee-chip" style={{ color: 'var(--tf-text-secondary)' }}>
+                        Former Member
+                      </span>
                     )}
 
                     {task.deadline && (
@@ -573,10 +584,10 @@ export function TasksTab({ teamDetail, currentUser, onFeedback }) {
                     )}
                   </div>
 
-                  {task.status === 'completed' && task.completed_by && (
+                  {task.status === 'completed' && (
                     <p className="task-attribution-note">
-                      Completed by <strong>{task.assignee?.full_name || 'Member'}</strong>
-                      {task.completed_by.id !== task.assignee?.id && (
+                      Completed by <strong>{task.assignee?.full_name || 'Former Member'}</strong>
+                      {task.completed_by && task.completed_by.id !== task.assignee?.id && (
                         <>
                           {' '}
                           · Approved/marked by <strong>{task.completed_by.full_name}</strong>

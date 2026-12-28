@@ -1,4 +1,27 @@
+import { useEffect, useState } from 'react'
 import './Skeleton.css'
+
+// Only show a loading skeleton when loading genuinely takes noticeable time (avoids flashes on fast loads/tab switches)
+// eslint-disable-next-line react-refresh/only-export-components
+export function useDelayedLoading(isLoading, delayMs = 220) {
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (!isLoading) {
+      const resetId = setTimeout(() => setVisible(false), 0)
+      return () => clearTimeout(resetId)
+    }
+    const timer = setTimeout(() => setVisible(true), delayMs)
+    return () => clearTimeout(timer)
+  }, [isLoading, delayMs])
+
+  return isLoading && visible
+}
+
+export function DelayedFallback({ delayMs = 220, children }) {
+  const show = useDelayedLoading(true, delayMs)
+  return show ? children : null
+}
 
 export function Skel({ width = '100%', height = 14, circle = false, pill = false, style }) {
   const classes = ['tf-skel']

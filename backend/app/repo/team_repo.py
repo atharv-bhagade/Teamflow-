@@ -3,7 +3,7 @@ import secrets
 import string
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.dtos.auth import UserBrief
@@ -16,9 +16,19 @@ from app.dtos.team import (
     TeamSummaryResponse,
 )
 from app.models import (
+    UPLOADS_DIR,
+    BlogPost,
+    ContributionRecord,
+    Friend,
+    FriendRequest,
     InvitationStatus,
     LeadershipTransfer,
+    Message,
     Notification,
+    Task,
+    TaskStatus,
+    TaskTransferRequest,
+    TaskTransferStatus,
     Team,
     TeamInvitation,
     TeamMember,
@@ -857,6 +867,193 @@ def delete_team_record(db: Session, team_id: int, actor: User) -> None:
     db.commit()
     for pid in public_ids:
         delete_image_asset(pid)
+
+
+def _pick_successor_member(team: Team, other_members: list[TeamMember]) -> TeamMember:
+    """Choose the next owner: valid backup leader -> senior manager -> senior member."""
+    if team.backup_leader_id is not None:
+        backup = next((m for m in other_members if m.user_id == team.backup_leader_id), None)
+        if backup is not None:
+            return backup
+
+    def _join_sort_key(m: TeamMember):
+        return (_as_utc(m.joined_at) or datetime.max.replace(tzinfo=timezone.utc), m.id)
+
+    managers = [m for m in other_members if m.role == TeamRole.MANAGER]
+    if managers:
+        return min(managers, key=_join_sort_key)
+    return min(other_members, key=_join_sort_key)
+
+
+def _unlink_local_upload(url: str | None) -> None:
+    if not url or not url.startswith("/uploads/"):
+        return
+    try:
+        rel = url[len("/uploads/"):]
+        candidate = (UPLOADS_DIR / rel).resolve()
+        if str(candidate).startswith(str(UPLOADS_DIR.resolve())) and candidate.is_file():
+            candidate.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def delete_user_account(db: Session, user: User) -> None:
+    """Permanently delete a user account while preserving team continuity and task details."""
+    uid = user.id
+    public_ids: set[str] = set()
+    local_urls: list[str] = []
+
+    if user.avatar_public_id:
+        public_ids.add(user.avatar_public_id)
+    if user.avatar_url:
+        local_urls.append(user.avatar_url)
+
+    if isinstance(user.appearance_settings, dict):
+        bg_pid = user.appearance_settings.get("bg_image_public_id")
+        if isinstance(bg_pid, str) and bg_pid:
+            public_ids.add(bg_pid)
+        bg_url = user.appearance_settings.get("bg_image_url")
+        if isinstance(bg_url, str) and bg_url:
+            local_urls.append(bg_url)
+
+    # 1. Handle every team owned by this user
+    owned_teams = db.scalars(
+        select(Team)
+        .options(selectinload(Team.members).selectinload(TeamMember.user))
+        .where(Team.owner_id == uid)
+    ).all()
+
+    for team in owned_teams:
+        other_members = [m for m in team.members if m.user_id != uid]
+        if other_members:
+            successor = _pick_successor_member(team, other_members)
+            _execute_atomic_leadership_transfer(
+                db,
+                team,
+                successor.user_id,
+                transfer_type=TransferType.AUTOMATIC,
+                reason=f"Automatic leadership transfer after {user.full_name} deleted their account",
+                notify_all=True,
+            )
+            db.flush()
+        else:
+            # Solo team with no other members -> delete team & clean up its images
+            for pid in db.scalars(
+                select(WorkSubmissionAttachment.public_id).where(
+                    WorkSubmissionAttachment.team_id == team.id,
+                    WorkSubmissionAttachment.public_id.is_not(None),
+                )
+            ).all():
+                if pid:
+                    public_ids.add(pid)
+            for pid in db.scalars(
+                select(WorkSubmission.attachment_public_id).where(
+                    WorkSubmission.team_id == team.id,
+                    WorkSubmission.attachment_public_id.is_not(None),
+                )
+            ).all():
+                if pid:
+                    public_ids.add(pid)
+            if team.image_public_id:
+                public_ids.add(team.image_public_id)
+            db.delete(team)
+            db.flush()
+
+    # 2. Clear backup_leader_id references on other teams
+    db.execute(
+        update(Team)
+        .where(Team.backup_leader_id == uid)
+        .values(backup_leader_id=None, backup_prompt_dismissed_at=None)
+    )
+
+    # 3. Unpause any tasks waiting on a pending transfer involving this user
+    pending_transfers = db.scalars(
+        select(TaskTransferRequest)
+        .options(selectinload(TaskTransferRequest.task))
+        .where(
+            TaskTransferRequest.status == TaskTransferStatus.PENDING,
+            or_(
+                TaskTransferRequest.from_user_id == uid,
+                TaskTransferRequest.to_user_id == uid,
+            ),
+        )
+    ).all()
+    for req in pending_transfers:
+        task = req.task
+        if task is not None and task.status == TaskStatus.PAUSED:
+            resume = TaskStatus.IN_PROGRESS
+            if (
+                task.paused_from_status in {s.value for s in TaskStatus}
+                and task.paused_from_status != TaskStatus.PAUSED.value
+            ):
+                resume = TaskStatus(task.paused_from_status)
+            task.status = resume
+            task.paused_from_status = None
+
+    # 4. Preserve task details, blog posts, leadership history, and attachment metadata
+    db.execute(update(Task).where(Task.created_by_id == uid).values(created_by_id=None))
+    db.execute(update(Task).where(Task.assignee_id == uid).values(assignee_id=None))
+    db.execute(update(Task).where(Task.completed_by_id == uid).values(completed_by_id=None))
+    db.execute(update(BlogPost).where(BlogPost.author_id == uid).values(author_id=None))
+    db.execute(
+        update(LeadershipTransfer)
+        .where(LeadershipTransfer.from_user_id == uid)
+        .values(from_user_id=None)
+    )
+    db.execute(
+        update(LeadershipTransfer)
+        .where(LeadershipTransfer.to_user_id == uid)
+        .values(to_user_id=None)
+    )
+    db.execute(
+        update(WorkSubmissionAttachment)
+        .where(WorkSubmissionAttachment.uploaded_by_id == uid)
+        .values(uploaded_by_id=None)
+    )
+    db.execute(update(Message).where(Message.pinned_by_id == uid).values(pinned_by_id=None))
+    db.execute(
+        update(TaskTransferRequest)
+        .where(TaskTransferRequest.reviewed_by_id == uid)
+        .values(reviewed_by_id=None)
+    )
+    db.execute(
+        update(ContributionRecord)
+        .where(ContributionRecord.approved_by_id == uid)
+        .values(approved_by_id=None)
+    )
+
+    # 5. Clean up direct user-owned relational rows and delete the user
+    db.execute(
+        delete(TeamInvitation).where(
+            or_(TeamInvitation.invited_by_id == uid, TeamInvitation.invitee_id == uid)
+        )
+    )
+    db.execute(
+        delete(FriendRequest).where(
+            or_(FriendRequest.sender_id == uid, FriendRequest.receiver_id == uid)
+        )
+    )
+    db.execute(
+        delete(Friend).where(or_(Friend.user_low_id == uid, Friend.user_high_id == uid))
+    )
+    db.execute(
+        delete(TaskTransferRequest).where(
+            or_(
+                TaskTransferRequest.from_user_id == uid,
+                TaskTransferRequest.to_user_id == uid,
+            )
+        )
+    )
+    db.execute(delete(ContributionRecord).where(ContributionRecord.user_id == uid))
+
+    db.delete(user)
+    db.commit()
+
+    # 6. Delete user's Cloudinary assets (pfp, background, solo team images) and local fallbacks
+    for pid in public_ids:
+        delete_image_asset(pid)
+    for url in local_urls:
+        _unlink_local_upload(url)
 
 
 def create_invitation(db: Session, team_id: int, identifier: str, actor: User) -> InvitationResponse:

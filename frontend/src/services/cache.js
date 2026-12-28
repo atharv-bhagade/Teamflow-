@@ -1,9 +1,12 @@
-// Lightweight in-memory request deduplication and short-TTL cache.
+// Lightweight in-memory request deduplication, short-TTL cache, and UI snapshots.
 // Never persists to localStorage/sessionStorage or Service Worker caches.
 // Polling, chat, tasks, and notifications use `dedupInFlight` ONLY (always fresh).
+// UI snapshots avoid showing loading skeletons repeatedly when revisiting tabs,
+// while fresh network fetches still run in the background.
 
 const inFlight = new Map()
 const ttlStore = new Map()
+const uiSnapshots = new Map()
 
 export function dedupInFlight(key, fetcher) {
   if (inFlight.has(key)) {
@@ -35,6 +38,26 @@ export function cachedGet(key, fetcher, { ttlMs = 30000, force = false } = {}) {
   })
 }
 
+export function getSnapshot(key) {
+  return uiSnapshots.get(key)
+}
+
+export function setSnapshot(key, value) {
+  uiSnapshots.set(key, value)
+}
+
+export function deleteSnapshot(...prefixes) {
+  if (prefixes.length === 0) {
+    uiSnapshots.clear()
+    return
+  }
+  for (const key of uiSnapshots.keys()) {
+    if (prefixes.some((prefix) => key.startsWith(prefix))) {
+      uiSnapshots.delete(key)
+    }
+  }
+}
+
 export function invalidateCache(...prefixes) {
   if (prefixes.length === 0) {
     ttlStore.clear()
@@ -50,4 +73,5 @@ export function invalidateCache(...prefixes) {
 export function clearAllCache() {
   ttlStore.clear()
   inFlight.clear()
+  uiSnapshots.clear()
 }

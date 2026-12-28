@@ -1,7 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
 import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
-import { ChartsSkeleton, PublicProfileSkeleton } from '../../components/Skeleton/Skeleton'
+import {
+  ChartsSkeleton,
+  DelayedFallback,
+  PublicProfileSkeleton,
+  useDelayedLoading,
+} from '../../components/Skeleton/Skeleton'
+import { getSnapshot, setSnapshot } from '../../services/cache'
 import {
   acceptFriendRequest,
   fetchPublicProfile,
@@ -23,29 +29,33 @@ const ProductivityTrendChart = lazy(() =>
 )
 
 export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
-  const [profile, setProfile] = useState(null)
+  const snapKey = `profile:public:${userId}`
+  const initialSnap = getSnapshot(snapKey)
+  const [profile, setProfile] = useState(() => initialSnap || null)
   const [range, setRange] = useState('weekly')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !initialSnap)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState({ type: '', message: '' })
+  const showSkeleton = useDelayedLoading(loading)
 
   const reloadProfile = useCallback(
-    async (nextRange, { force = false, showSkeleton = false } = {}) => {
-      if (showSkeleton) setLoading(true)
+    async (nextRange, { force = false, showSkeleton: showSkel = false } = {}) => {
+      if (showSkel) setLoading(true)
       setLoadError('')
       try {
         const data = await fetchPublicProfile(userId, nextRange, { force })
         setProfile(data)
+        setSnapshot(snapKey, data)
       } catch (error) {
         const msg = error.message || 'Could not load profile.'
         setLoadError(msg)
         throw error
       } finally {
-        if (showSkeleton) setLoading(false)
+        if (showSkel) setLoading(false)
       }
     },
-    [userId]
+    [userId, snapKey]
   )
 
   useEffect(() => {
@@ -54,6 +64,7 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
       .then((data) => {
         if (active) {
           setProfile(data)
+          setSnapshot(snapKey, data)
           setLoadError('')
         }
       })
@@ -70,7 +81,7 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
     return () => {
       active = false
     }
-  }, [userId, range])
+  }, [userId, range, snapKey])
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -97,7 +108,7 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
   }
 
   if (loading) {
-    return <PublicProfileSkeleton />
+    return showSkeleton ? <PublicProfileSkeleton /> : null
   }
 
   if (!profile) {
@@ -298,7 +309,7 @@ export function PublicProfileView({ userId, onBack, onOpenWorkspace }) {
       )}
 
       {hasAnyChart && (
-        <Suspense fallback={<ChartsSkeleton />}>
+        <Suspense fallback={<DelayedFallback><ChartsSkeleton /></DelayedFallback>}>
           <div className="analytics-charts-grid">
             {vis.submission_breakdown && profile.submission_breakdown && (
               <article className="tf-card">

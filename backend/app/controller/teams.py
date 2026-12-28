@@ -161,6 +161,15 @@ def remove_member(
     team_repo.remove_team_member(db, team_id, member_user_id, current_user)
 
 
+@router.post("/api/teams/{team_id}/leave", status_code=status.HTTP_204_NO_CONTENT)
+def leave_team(
+    team_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    team_repo.remove_team_member(db, team_id, current_user.id, current_user)
+
+
 @router.post("/api/teams/{team_id}/transfer-ownership", response_model=TeamDetailResponse)
 def transfer_ownership(
     team_id: int,

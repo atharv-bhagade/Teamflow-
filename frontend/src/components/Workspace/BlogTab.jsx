@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Avatar } from '../Avatar'
 import { ButtonSpinner, ErrorState } from '../Feedback/Feedback'
-import { BlogTabSkeleton } from '../Skeleton/Skeleton'
+import { BlogTabSkeleton, useDelayedLoading } from '../Skeleton/Skeleton'
+import { getSnapshot, setSnapshot } from '../../services/cache'
 import { updateTeam } from '../../services/teams'
 import {
   createTeamBlogPost,
@@ -28,9 +29,12 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
     teamDetail.my_role === 'owner' || teamDetail.my_role === 'manager'
   const canCreate = isLeaderOrMgr || Boolean(teamDetail.allow_member_blogs)
 
-  const [posts, setPosts] = useState([])
-  const [loading, setLoading] = useState(true)
+  const snapKey = `blog:${teamId}`
+  const initialSnap = getSnapshot(snapKey)
+  const [posts, setPosts] = useState(() => initialSnap || [])
+  const [loading, setLoading] = useState(() => !initialSnap)
   const [loadError, setLoadError] = useState('')
+  const showSkeleton = useDelayedLoading(loading)
   const [togglingPerm, setTogglingPerm] = useState(false)
   const [busyId, setBusyId] = useState(null)
 
@@ -41,20 +45,21 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
   const [content, setContent] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const loadPosts = useCallback(async ({ showSkeleton = false } = {}) => {
-    if (showSkeleton) setLoading(true)
+  const loadPosts = useCallback(async ({ showSkeleton: showSkel = false } = {}) => {
+    if (showSkel) setLoading(true)
     setLoadError('')
     try {
       const list = await fetchTeamBlog(teamId)
       setPosts(list)
+      setSnapshot(snapKey, list)
     } catch (error) {
       const msg = error.message || 'Could not load team blog.'
       setLoadError(msg)
       throw error
     } finally {
-      if (showSkeleton) setLoading(false)
+      if (showSkel) setLoading(false)
     }
-  }, [teamId])
+  }, [teamId, snapKey])
 
   useEffect(() => {
     let active = true
@@ -62,6 +67,7 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
       .then((list) => {
         if (active) {
           setPosts(list)
+          setSnapshot(snapKey, list)
           setLoadError('')
         }
       })
@@ -78,7 +84,7 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
     return () => {
       active = false
     }
-  }, [teamId, onFeedback])
+  }, [teamId, snapKey, onFeedback])
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -169,7 +175,7 @@ export function BlogTab({ teamDetail, currentUser, onFeedback, onTeamUpdated }) 
   }
 
   if (loading) {
-    return <BlogTabSkeleton />
+    return showSkeleton ? <BlogTabSkeleton /> : null
   }
 
   if (loadError && posts.length === 0) {

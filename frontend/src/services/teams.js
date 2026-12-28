@@ -1,5 +1,5 @@
 import { apiRequest } from './api'
-import { cachedGet, dedupInFlight, invalidateCache } from './cache'
+import { cachedGet, dedupInFlight, deleteSnapshot, invalidateCache } from './cache'
 
 export function fetchMyTeams({ force = false } = {}) {
   return cachedGet('teams:list', () => apiRequest('/api/teams'), {
@@ -37,6 +37,16 @@ export async function deleteTeam(teamId) {
     method: 'DELETE',
   })
   invalidateCache('teams:', 'analytics:')
+  deleteSnapshot('teams:', `workspace:${teamId}`, `tasks:${teamId}`, `contrib:${teamId}`, `blog:${teamId}`)
+  return res
+}
+
+export async function leaveTeam(teamId) {
+  const res = await apiRequest(`/api/teams/${teamId}/leave`, {
+    method: 'POST',
+  })
+  invalidateCache('teams:', 'analytics:')
+  deleteSnapshot('teams:', `workspace:${teamId}`, `tasks:${teamId}`, `contrib:${teamId}`, `blog:${teamId}`)
   return res
 }
 

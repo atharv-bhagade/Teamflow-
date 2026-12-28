@@ -1,11 +1,18 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/Avatar'
 import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
-import { ChartsSkeleton, ProfilePageSkeleton } from '../../components/Skeleton/Skeleton'
+import {
+  ChartsSkeleton,
+  DelayedFallback,
+  ProfilePageSkeleton,
+  useDelayedLoading,
+} from '../../components/Skeleton/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
+import { getSnapshot, setSnapshot } from '../../services/cache'
 import {
   acceptFriendRequest,
+  deleteMyAccount,
   fetchFriendRequests,
   fetchFriends,
   fetchPersonalAnalytics,
@@ -110,8 +117,13 @@ const DEFAULT_NOTIF_PREFS = Object.fromEntries(
 )
 
 export function ProfilePage({ onViewProfile }) {
-  const { user, setUser } = useAuth()
+  const { user, setUser, logout } = useAuth()
   const [feedback, setFeedback] = useState({ type: '', message: '' })
+
+  // Delete account modal state
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deletingAccount, setDeletingAccount] = useState(false)
 
   // Profile form state
   const [fullName, setFullName] = useState(user?.full_name || '')
@@ -144,34 +156,43 @@ export function ProfilePage({ onViewProfile }) {
   const bgInputRef = useRef(null)
   const settingsMenuRef = useRef(null)
 
-  // Friends state
-  const [friends, setFriends] = useState([])
-  const [incomingReqs, setIncomingReqs] = useState([])
-  const [outgoingReqs, setOutgoingReqs] = useState([])
+  // Friends & Analytics state (initialized from session snapshot to prevent skeleton flashes on tab switch)
+  const initialSnap = getSnapshot('profile:me')
+  const [friends, setFriends] = useState(() => initialSnap?.friends || [])
+  const [incomingReqs, setIncomingReqs] = useState(() => initialSnap?.incoming || [])
+  const [outgoingReqs, setOutgoingReqs] = useState(() => initialSnap?.outgoing || [])
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
   const [searching, setSearching] = useState(false)
 
-  // Analytics state
   const [analyticsRange, setAnalyticsRange] = useState('weekly')
-  const [analytics, setAnalytics] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [analytics, setAnalytics] = useState(() => initialSnap?.analytics || null)
+  const [loading, setLoading] = useState(() => !initialSnap)
   const [loadError, setLoadError] = useState('')
   const [busyFriendKey, setBusyFriendKey] = useState('')
+  const showSkeleton = useDelayedLoading(loading)
 
   const loadFriendsData = useCallback(async () => {
     const [friendList, reqs] = await Promise.all([
       fetchFriends(),
       fetchFriendRequests(),
     ])
+    const incoming = reqs.incoming || []
+    const outgoing = reqs.outgoing || []
     setFriends(friendList)
-    setIncomingReqs(reqs.incoming || [])
-    setOutgoingReqs(reqs.outgoing || [])
+    setIncomingReqs(incoming)
+    setOutgoingReqs(outgoing)
+    const prev = getSnapshot('profile:me') || {}
+    setSnapshot('profile:me', { ...prev, friends: friendList, incoming, outgoing })
   }, [])
 
   const loadAnalytics = useCallback(async (range, { force = false } = {}) => {
     const data = await fetchPersonalAnalytics(range, { force })
     setAnalytics(data)
+    if (range === 'weekly') {
+      const prev = getSnapshot('profile:me') || {}
+      setSnapshot('profile:me', { ...prev, analytics: data })
+    }
   }, [])
 
   const loadInitialProfile = useCallback(
@@ -271,7 +292,13 @@ export function ProfilePage({ onViewProfile }) {
   }
 
   useEffect(() => {
-    if (!settingsMenuOpen && !visibilityModalOpen && !appearanceModalOpen && !notifModalOpen) {
+    if (
+      !settingsMenuOpen &&
+      !visibilityModalOpen &&
+      !appearanceModalOpen &&
+      !notifModalOpen &&
+      !deleteModalOpen
+    ) {
       return undefined
     }
 
@@ -281,6 +308,7 @@ export function ProfilePage({ onViewProfile }) {
         setVisibilityModalOpen(false)
         setAppearanceModalOpen(false)
         setNotifModalOpen(false)
+        setDeleteModalOpen(false)
       }
     }
     const handleClickOutside = (event) => {
@@ -299,7 +327,25 @@ export function ProfilePage({ onViewProfile }) {
       document.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [settingsMenuOpen, visibilityModalOpen, appearanceModalOpen, notifModalOpen])
+  }, [settingsMenuOpen, visibilityModalOpen, appearanceModalOpen, notifModalOpen, deleteModalOpen])
+
+  const handleDeleteAccount = async (event) => {
+    event.preventDefault()
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return
+    setDeletingAccount(true)
+    setFeedback({ type: '', message: '' })
+    try {
+      await deleteMyAccount()
+      logout()
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error.message || 'Could not delete account.',
+      })
+      setDeletingAccount(false)
+      setDeleteModalOpen(false)
+    }
+  }
 
   const handleSaveAppearance = async (event) => {
     event.preventDefault()
@@ -503,7 +549,7 @@ export function ProfilePage({ onViewProfile }) {
   }
 
   if (loading) {
-    return <ProfilePageSkeleton />
+    return showSkeleton ? <ProfilePageSkeleton /> : null
   }
 
   if (loadError && !analytics) {
@@ -592,7 +638,7 @@ export function ProfilePage({ onViewProfile }) {
             </article>
           </div>
 
-          <Suspense fallback={<ChartsSkeleton />}>
+          <Suspense fallback={<DelayedFallback><ChartsSkeleton /></DelayedFallback>}>
             <div className="analytics-charts-grid">
               <article className="tf-card">
                 <div className="tf-card-head">
@@ -769,6 +815,18 @@ export function ProfilePage({ onViewProfile }) {
                   >
                     Notification Preferences
                   </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="settings-dropdown-item settings-dropdown-item--danger"
+                    onClick={() => {
+                      setSettingsMenuOpen(false)
+                      setDeleteConfirmText('')
+                      setDeleteModalOpen(true)
+                    }}
+                  >
+                    Delete Account
+                  </button>
                 </div>
               )}
             </div>
@@ -861,6 +919,25 @@ export function ProfilePage({ onViewProfile }) {
               <span>{savingProfile ? 'Saving Changes...' : 'Save Profile'}</span>
             </button>
           </form>
+
+          <div className="profile-danger-zone">
+            <div>
+              <strong>Danger Zone</strong>
+              <p>
+                Permanently delete your account, profile photo, and background image. Owned teams with other members transfer leadership automatically, and your task details remain in each team.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="tf-btn tf-btn--danger tf-btn--sm"
+              onClick={() => {
+                setDeleteConfirmText('')
+                setDeleteModalOpen(true)
+              }}
+            >
+              Delete Account
+            </button>
+          </div>
         </section>
 
         {/* B. Friends Management */}
@@ -1494,6 +1571,92 @@ export function ProfilePage({ onViewProfile }) {
                 >
                   {savingNotifPrefs && <ButtonSpinner />}
                   <span>{savingNotifPrefs ? 'Saving...' : 'Save Preferences'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteModalOpen && (
+        <div
+          className="visibility-modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingAccount) {
+              setDeleteModalOpen(false)
+            }
+          }}
+        >
+          <div
+            className="visibility-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-modal-title"
+          >
+            <div className="visibility-modal-head">
+              <div>
+                <h2 id="delete-account-modal-title" className="tf-card-title">
+                  Delete Your Account
+                </h2>
+                <p className="tf-card-desc">
+                  This action is permanent and cannot be undone.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="visibility-modal-close"
+                aria-label="Close delete account dialog"
+                disabled={deletingAccount}
+                onClick={() => setDeleteModalOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <form className="visibility-modal-form" onSubmit={handleDeleteAccount}>
+              <ul className="delete-account-notes">
+                <li>Your uploaded profile picture and background image will be removed from Cloudinary.</li>
+                <li>Teams you created with other members will automatically transfer leadership to your backup leader (or senior manager/member).</li>
+                <li>Solo teams with no other members will be deleted.</li>
+                <li>Task details you created or completed stay preserved in your teams.</li>
+              </ul>
+
+              <div className="teams-field">
+                <label htmlFor="delete-account-confirm" className="form-label">
+                  Type <strong>DELETE</strong> to confirm
+                </label>
+                <input
+                  id="delete-account-confirm"
+                  type="text"
+                  className="tf-input"
+                  placeholder="DELETE"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  autoComplete="off"
+                  required
+                />
+              </div>
+
+              <div className="visibility-modal-actions">
+                <button
+                  type="button"
+                  className="tf-btn tf-btn--secondary"
+                  disabled={deletingAccount}
+                  onClick={() => setDeleteModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="tf-btn tf-btn--danger"
+                  disabled={
+                    deletingAccount ||
+                    deleteConfirmText.trim().toUpperCase() !== 'DELETE'
+                  }
+                >
+                  {deletingAccount && <ButtonSpinner />}
+                  <span>{deletingAccount ? 'Deleting...' : 'Delete Account Permanently'}</span>
                 </button>
               </div>
             </form>

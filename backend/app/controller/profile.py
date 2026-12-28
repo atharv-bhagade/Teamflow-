@@ -18,7 +18,7 @@ from app.dtos.profile import (
     VisibilitySettingsDTO,
 )
 from app.models import DEFAULT_APPEARANCE_SETTINGS, User, get_db
-from app.repo import profile_repo
+from app.repo import profile_repo, team_repo
 from app.repo.auth_repo import (
     MAX_AVATAR_BYTES,
     MAX_BACKGROUND_BYTES,
@@ -33,6 +33,14 @@ router = APIRouter(tags=["Profile, Friends & Analytics"])
 @router.get("/api/users/me", response_model=UserPublic)
 def get_my_profile(current_user: User = Depends(get_current_user)) -> UserPublic:
     return UserPublic.model_validate(current_user)
+
+
+@router.delete("/api/users/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_account(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    team_repo.delete_user_account(db, current_user)
 
 
 @router.patch("/api/users/me", response_model=UserPublic)

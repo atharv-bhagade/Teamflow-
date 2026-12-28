@@ -4,13 +4,22 @@ import { ButtonSpinner, ErrorState } from '../../components/Feedback/Feedback'
 import {
   BlogTabSkeleton,
   ContributionsTabSkeleton,
+  DelayedFallback,
   TasksTabSkeleton,
   WorkspaceBodySkeleton,
   WorkspacePageSkeleton,
+  useDelayedLoading,
 } from '../../components/Skeleton/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { resolveAssetUrl } from '../../services/api'
-import { fetchMyTeams, fetchTeamDetail, recoverTeamLeadership } from '../../services/teams'
+import { getSnapshot, setSnapshot } from '../../services/cache'
+import {
+  deleteTeam,
+  fetchMyTeams,
+  fetchTeamDetail,
+  leaveTeam,
+  recoverTeamLeadership,
+} from '../../services/teams'
 import {
   addSubmissionAttachments,
   deleteSubmissionAttachment,
@@ -67,18 +76,25 @@ export function WorkspacePage({
   onViewProfile,
 }) {
   const { user } = useAuth()
-  const [teams, setTeams] = useState([])
-  const [teamDetail, setTeamDetail] = useState(null)
-  const [submissions, setSubmissions] = useState([])
-  const [messages, setMessages] = useState([])
-  const [activity, setActivity] = useState([])
+  const initialTeamsSnap = getSnapshot('workspace:teams')
+  const initialActiveId = selectedTeamId || initialTeamsSnap?.[0]?.id || null
+  const initialTeamSnap = initialActiveId
+    ? getSnapshot(`workspace:team:${initialActiveId}`)
+    : null
 
-  const [loadingTeams, setLoadingTeams] = useState(true)
+  const [teams, setTeams] = useState(() => initialTeamsSnap || [])
+  const [teamDetail, setTeamDetail] = useState(() => initialTeamSnap?.detail || null)
+  const [submissions, setSubmissions] = useState(() => initialTeamSnap?.subs || [])
+  const [messages, setMessages] = useState(() => initialTeamSnap?.msgs || [])
+  const [activity, setActivity] = useState(() => initialTeamSnap?.acts || [])
+
+  const [loadingTeams, setLoadingTeams] = useState(() => !initialTeamsSnap)
   const [loadingWorkspace, setLoadingWorkspace] = useState(false)
   const [teamsError, setTeamsError] = useState('')
   const [workspaceError, setWorkspaceError] = useState('')
   const [refreshingChat, setRefreshingChat] = useState(false)
   const [recovering, setRecovering] = useState(false)
+  const [teamActionBusy, setTeamActionBusy] = useState('')
   const [busySubId, setBusySubId] = useState(null)
   const [feedback, setFeedback] = useState({ type: '', message: '' })
   const [activeSubTab, setActiveSubTab] = useState('overview') // overview | tasks | contributions | blog
@@ -107,6 +123,11 @@ export function WorkspacePage({
   const messageRefs = useRef({})
 
   const activeTeamId = selectedTeamId || teams[0]?.id || null
+  const showTeamsSkeleton = useDelayedLoading(loadingTeams)
+  const isWaitingForTeam =
+    Boolean(activeTeamId) &&
+    (loadingWorkspace || !teamDetail || teamDetail.id !== activeTeamId)
+  const showBodySkeleton = useDelayedLoading(isWaitingForTeam)
   const showMineOnlyRef = useRef(showMineOnly)
   const selectedTeamIdRef = useRef(selectedTeamId)
 
@@ -125,6 +146,7 @@ export function WorkspacePage({
       try {
         const list = await fetchMyTeams({ force })
         setTeams(list)
+        setSnapshot('workspace:teams', list)
         if (!selectedTeamIdRef.current && list.length > 0) {
           onSelectTeamId(list[0].id)
         }
@@ -146,6 +168,7 @@ export function WorkspacePage({
       .then((list) => {
         if (!active) return
         setTeams(list)
+        setSnapshot('workspace:teams', list)
         setTeamsError('')
         if (!selectedTeamIdRef.current && list.length > 0) {
           onSelectTeamId(list[0].id)
@@ -185,6 +208,7 @@ export function WorkspacePage({
       setSubmissions(subs)
       setMessages(msgs)
       setActivity(acts)
+      setSnapshot(`workspace:team:${teamId}`, { detail, subs, msgs, acts })
       setWorkspaceError('')
     } catch (error) {
       if (!silent) {
@@ -213,6 +237,7 @@ export function WorkspacePage({
         setSubmissions(subs)
         setMessages(msgs)
         setActivity(acts)
+        setSnapshot(`workspace:team:${activeTeamId}`, { detail, subs, msgs, acts })
         setWorkspaceError('')
       })
       .catch((error) => {
@@ -491,6 +516,50 @@ export function WorkspacePage({
     }
   }
 
+  const handleLeaveCurrentTeam = async () => {
+    if (!teamDetail) return
+    const confirmed = window.confirm(
+      `Leave "${teamDetail.name}"? You will lose access to its workspace, chat, and tasks unless invited again.`
+    )
+    if (!confirmed) return
+    setTeamActionBusy('leave')
+    try {
+      await leaveTeam(teamDetail.id)
+      const remaining = teams.filter((t) => t.id !== teamDetail.id)
+      setTeams(remaining)
+      setSnapshot('workspace:teams', remaining)
+      setTeamDetail(null)
+      onSelectTeamId(remaining[0]?.id ?? null)
+      setFeedback({ type: 'success', message: `You left "${teamDetail.name}".` })
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setTeamActionBusy('')
+    }
+  }
+
+  const handleDeleteCurrentTeam = async () => {
+    if (!teamDetail) return
+    const confirmed = window.confirm(
+      `Permanently delete "${teamDetail.name}" along with its messages, tasks, and work submissions?`
+    )
+    if (!confirmed) return
+    setTeamActionBusy('delete')
+    try {
+      await deleteTeam(teamDetail.id)
+      const remaining = teams.filter((t) => t.id !== teamDetail.id)
+      setTeams(remaining)
+      setSnapshot('workspace:teams', remaining)
+      setTeamDetail(null)
+      onSelectTeamId(remaining[0]?.id ?? null)
+      setFeedback({ type: 'success', message: `Deleted "${teamDetail.name}".` })
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message })
+    } finally {
+      setTeamActionBusy('')
+    }
+  }
+
   const handleManualRefreshChat = async () => {
     if (!activeTeamId) return
     setRefreshingChat(true)
@@ -504,7 +573,7 @@ export function WorkspacePage({
   const pinnedMessages = messages.filter((m) => m.is_pinned && !m.is_unsent)
 
   if (loadingTeams) {
-    return <WorkspacePageSkeleton />
+    return showTeamsSkeleton ? <WorkspacePageSkeleton /> : null
   }
 
   if (teamsError && teams.length === 0) {
@@ -606,8 +675,8 @@ export function WorkspacePage({
             retrying={loadingWorkspace}
           />
         </div>
-      ) : loadingWorkspace || !teamDetail || teamDetail.id !== activeTeamId ? (
-        <WorkspaceBodySkeleton />
+      ) : isWaitingForTeam ? (
+        showBodySkeleton ? <WorkspaceBodySkeleton /> : null
       ) : (
         <>
           {/* A. Team Information Banner */}
@@ -636,6 +705,29 @@ export function WorkspacePage({
                 <span>
                   Code: <code>{teamDetail.invite_code}</code>
                 </span>
+                <div style={{ marginTop: 6 }}>
+                  {teamDetail.my_role === 'owner' ? (
+                    <button
+                      type="button"
+                      className="tf-btn tf-btn--danger tf-btn--sm"
+                      disabled={Boolean(teamActionBusy)}
+                      onClick={handleDeleteCurrentTeam}
+                    >
+                      {teamActionBusy === 'delete' && <ButtonSpinner />}
+                      <span>{teamActionBusy === 'delete' ? 'Deleting...' : 'Delete Team'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="tf-btn tf-btn--danger tf-btn--sm"
+                      disabled={Boolean(teamActionBusy)}
+                      onClick={handleLeaveCurrentTeam}
+                    >
+                      {teamActionBusy === 'leave' && <ButtonSpinner />}
+                      <span>{teamActionBusy === 'leave' ? 'Leaving...' : 'Leave Team'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -718,7 +810,7 @@ export function WorkspacePage({
           </nav>
 
           {activeSubTab === 'tasks' && (
-            <Suspense fallback={<TasksTabSkeleton />}>
+            <Suspense fallback={<DelayedFallback><TasksTabSkeleton /></DelayedFallback>}>
               <TasksTab
                 key={`tasks-${teamDetail.id}`}
                 teamDetail={teamDetail}
@@ -729,7 +821,7 @@ export function WorkspacePage({
           )}
 
           {activeSubTab === 'contributions' && (
-            <Suspense fallback={<ContributionsTabSkeleton />}>
+            <Suspense fallback={<DelayedFallback><ContributionsTabSkeleton /></DelayedFallback>}>
               <ContributionsTab
                 key={`contrib-${teamDetail.id}`}
                 teamDetail={teamDetail}
@@ -740,7 +832,7 @@ export function WorkspacePage({
           )}
 
           {activeSubTab === 'blog' && (
-            <Suspense fallback={<BlogTabSkeleton />}>
+            <Suspense fallback={<DelayedFallback><BlogTabSkeleton /></DelayedFallback>}>
               <BlogTab
                 key={`blog-${teamDetail.id}`}
                 teamDetail={teamDetail}

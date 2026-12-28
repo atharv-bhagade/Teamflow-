@@ -397,6 +397,55 @@
   color: var(--tf-accent-hover);
 }
 
+.settings-dropdown-item--danger {
+  color: var(--tf-error);
+}
+
+.settings-dropdown-item--danger:hover {
+  background: var(--tf-error-bg);
+  color: var(--tf-error);
+}
+
+.profile-danger-zone {
+  margin-top: 22px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.profile-danger-zone strong {
+  display: block;
+  font-size: 13.5px;
+  color: #991b1b;
+  margin-bottom: 4px;
+}
+
+.profile-danger-zone p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #7f1d1d;
+}
+
+.delete-account-notes {
+  margin: 0;
+  padding: 12px 14px 12px 28px;
+  border-radius: 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #7f1d1d;
+  font-size: 13px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .visibility-modal-backdrop {
   position: fixed;
   inset: 0;
