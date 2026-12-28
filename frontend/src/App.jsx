@@ -199,7 +199,10 @@ function AppRouter() {
                 />
               )}
               {activeTab === 'profile' && (
-                <ProfilePage onViewProfile={handleViewProfile} />
+                <ProfilePage
+                  onViewProfile={handleViewProfile}
+                  onAccountDeleted={() => navigate('/signup', { replace: true })}
+                />
               )}
             </>
           )}

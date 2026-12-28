@@ -116,7 +116,7 @@ const DEFAULT_NOTIF_PREFS = Object.fromEntries(
   NOTIFICATION_FIELDS.map((f) => [f.key, true])
 )
 
-export function ProfilePage({ onViewProfile }) {
+export function ProfilePage({ onViewProfile, onAccountDeleted }) {
   const { user, setUser, logout } = useAuth()
   const [feedback, setFeedback] = useState({ type: '', message: '' })
 
@@ -336,6 +336,8 @@ export function ProfilePage({ onViewProfile }) {
     setFeedback({ type: '', message: '' })
     try {
       await deleteMyAccount()
+      setDeleteModalOpen(false)
+      onAccountDeleted?.()
       logout()
     } catch (error) {
       setFeedback({
